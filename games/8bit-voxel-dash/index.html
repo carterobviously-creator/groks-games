@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>8-Bit Voxel Dash</title>
+<style>
+body { margin: 0; overflow: hidden; background: #000; font-family: 'Courier New', monospace; }
+#ui { position: absolute; top: 10px; left: 10px; color: #0f0; text-shadow: 2px 2px #000; font-size: 16px; z-index: 10; }
+#score { font-size: 24px; }
+canvas { image-rendering: pixelated; image-rendering: crisp-edges; }
+</style>
+</head>
+<body>
+<div id="ui">
+  <div id="score">Score: 0</div>
+  <div>WASD / Arrows / Gamepad to move | Space / A button to jump</div>
+  <div>Collect yellow orbs! Avoid falling!</div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x112211);
+scene.fog = new THREE.Fog(0x112211, 10, 50);
+
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(0, 5, 10);
+
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(1); // pixelated
+document.body.appendChild(renderer.domElement);
+
+// Lights
+const ambient = new THREE.AmbientLight(0x404040);
+scene.add(ambient);
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+dirLight.position.set(5, 10, 5);
+scene.add(dirLight);
+
+// Player
+const playerGeo = new THREE.BoxGeometry(0.8, 1.2, 0.8);
+const playerMat = new THREE.MeshLambertMaterial({ color: 0x00ff00 });
+const player = new THREE.Mesh(playerGeo, playerMat);
+player.position.set(0, 2, 0);
+scene.add(player);
+
+// Platforms and orbs
+const platforms = [];
+const orbs = [];
+function createPlatform(x, y, z, w = 3, h = 0.5, d = 3) {
+  const geo = new THREE.BoxGeometry(w, h, d);
+  const mat = new THREE.MeshLambertMaterial({ color: Math.random() > 0.5 ? 0x4444ff : 0x222288 });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(x, y, z);
+  scene.add(mesh);
+  platforms.push(mesh);
+  return mesh;
+}
+function createOrb(x, y, z) {
+  const geo = new THREE.SphereGeometry(0.3, 8, 8);
+  const mat = new THREE.MeshBasicMaterial({ color: 0xffff00 });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(x, y + 1, z);
+  scene.add(mesh);
+  orbs.push(mesh);
+}
+
+// Generate some platforms
+createPlatform(0, 0, 0, 10, 0.5, 10);
+for (let i = 1; i < 20; i++) {
+  const x = (Math.random() - 0.5) * 20;
+  const z = -i * 4 + Math.random() * 2;
+  const y = Math.sin(i * 0.5) * 2;
+  createPlatform(x, y, z, 2 + Math.random() * 2, 0.5, 2);
+  if (Math.random() > 0.4) createOrb(x, y, z);
+}
+
+// Physics simple
+let velocity = new THREE.Vector3();
+let onGround = false;
+const gravity = -0.02;
+const jumpSpeed = 0.3;
+const moveSpeed = 0.15;
+
+let score = 0;
+const scoreEl = document.getElementById('score');
+
+// Input
+const keys = {};
+window.addEventListener('keydown', e => keys[e.code] = true);
+window.addEventListener('keyup', e => keys[e.code] = false);
+
+let gamepadIndex = null;
+window.addEventListener('gamepadconnected', e => { gamepadIndex = e.gamepad.index; });
+window.addEventListener('gamepaddisconnected', () => { gamepadIndex = null; });
+
+function getGamepad() {
+  if (gamepadIndex === null) return null;
+  const pads = navigator.getGamepads();
+  return pads[gamepadIndex];
+}
+
+function update() {
+  // Movement
+  let mx = 0, mz = 0;
+  if (keys['KeyA'] || keys['ArrowLeft']) mx -= 1;
+  if (keys['KeyD'] || keys['ArrowRight']) mx += 1;
+  if (keys['KeyW'] || keys['ArrowUp']) mz -= 1;
+  if (keys['KeyS'] || keys['ArrowDown']) mz += 1;
+
+  const pad = getGamepad();
+  if (pad) {
+    mx += pad.axes[0] || 0;
+    mz += pad.axes[1] || 0;
+    if (pad.buttons[0] && pad.buttons[0].pressed) keys['Space'] = true;
+    else keys['Space'] = false;
+  }
+
+  const len = Math.sqrt(mx*mx + mz*mz);
+  if (len > 0) {
+    mx /= len; mz /= len;
+  }
+  velocity.x = mx * moveSpeed;
+  velocity.z = mz * moveSpeed;
+
+  // Gravity
+  if (!onGround) velocity.y += gravity;
+  else velocity.y = 0;
+
+  // Jump
+  if ((keys['Space'] || keys['KeyJ']) && onGround) {
+    velocity.y = jumpSpeed;
+    onGround = false;
+  }
+
+  // Apply velocity
+  player.position.add(velocity);
+
+  // Simple collision with platforms (AABB rough)
+  onGround = false;
+  for (const plat of platforms) {
+    const pBox = new THREE.Box3().setFromObject(player);
+    const platBox = new THREE.Box3().setFromObject(plat);
+    if (pBox.intersectsBox(platBox)) {
+      // Push up if falling into
+      if (velocity.y <= 0 && player.position.y > plat.position.y) {
+        player.position.y = plat.position.y + plat.geometry.parameters.height / 2 + player.geometry.parameters.height / 2;
+        velocity.y = 0;
+        onGround = true;
+      }
+    }
+  }
+
+  // Collect orbs
+  for (let i = orbs.length - 1; i >= 0; i--) {
+    const orb = orbs[i];
+    if (player.position.distanceTo(orb.position) < 1.2) {
+      scene.remove(orb);
+      orbs.splice(i, 1);
+      score += 10;
+      scoreEl.textContent = 'Score: ' + score;
+    }
+  }
+
+  // Fall reset
+  if (player.position.y < -10) {
+    player.position.set(0, 5, 0);
+    velocity.set(0, 0, 0);
+    score = Math.max(0, score - 20);
+    scoreEl.textContent = 'Score: ' + score;
+  }
+
+  // Camera follow
+  camera.position.lerp(new THREE.Vector3(player.position.x, player.position.y + 4, player.position.z + 8), 0.1);
+  camera.lookAt(player.position);
+
+  renderer.render(scene, camera);
+  requestAnimationFrame(update);
+}
+update();
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
