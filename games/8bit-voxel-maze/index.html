@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>8-Bit Voxel Maze</title>
+<style>
+body { margin: 0; overflow: hidden; background: #000; font-family: 'Courier New', monospace; }
+#ui { position: absolute; top: 10px; left: 10px; color: #0f0; text-shadow: 2px 2px #000; font-size: 16px; z-index: 10; pointer-events: none; }
+#score { font-size: 24px; }
+#message { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #ff0; font-size: 32px; text-shadow: 3px 3px #000; display: none; }
+canvas { image-rendering: pixelated; image-rendering: crisp-edges; display: block; }
+</style>
+</head>
+<body>
+<div id="ui">
+  <div id="score">Score: 0</div>
+  <div id="time">Time: 0</div>
+  <div>WASD / Left Stick to move | Mouse / Right Stick to look | Space / A to jump</div>
+  <div>Find the golden exit! Collect yellow cubes!</div>
+</div>
+<div id="message">YOU ESCAPED!</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x001122);
+scene.fog = new THREE.Fog(0x001122, 15, 60);
+
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 200);
+camera.position.set(0, 8, 12);
+
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(1);
+document.body.appendChild(renderer.domElement);
+
+// Lights
+const ambient = new THREE.AmbientLight(0x404060);
+scene.add(ambient);
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+dirLight.position.set(10, 20, 10);
+scene.add(dirLight);
+
+// Ground
+const groundGeo = new THREE.PlaneGeometry(80, 80);
+const groundMat = new THREE.MeshLambertMaterial({ color: 0x223344 });
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.rotation.x = -Math.PI / 2;
+scene.add(ground);
+
+// Player
+const playerGeo = new THREE.BoxGeometry(0.8, 1.4, 0.8);
+const playerMat = new THREE.MeshLambertMaterial({ color: 0x00ff66 });
+const player = new THREE.Mesh(playerGeo, playerMat);
+player.position.set(0, 0.7, 0);
+scene.add(player);
+
+// Walls, collectibles, exit
+const walls = [];
+const collectibles = [];
+let exit = null;
+
+function createWall(x, y, z, w = 2, h = 2, d = 2, color = 0x4444aa) {
+  const geo = new THREE.BoxGeometry(w, h, d);
+  const mat = new THREE.MeshLambertMaterial({ color });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(x, y + h/2, z);
+  scene.add(mesh);
+  walls.push(mesh);
+  return mesh;
+}
+
+function createCollectible(x, z) {
+  const geo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
+  const mat = new THREE.MeshBasicMaterial({ color: 0xffff00 });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(x, 0.5, z);
+  scene.add(mesh);
+  collectibles.push(mesh);
+}
+
+function createExit(x, z) {
+  const geo = new THREE.BoxGeometry(1.5, 2, 1.5);
+  const mat = new THREE.MeshBasicMaterial({ color: 0xffcc00 });
+  exit = new THREE.Mesh(geo, mat);
+  exit.position.set(x, 1, z);
+  scene.add(exit);
+}
+
+// Build a simple maze
+// Outer walls
+for (let i = -15; i <= 15; i += 2) {
+  createWall(i, 0, -15, 2, 3, 2);
+  createWall(i, 0, 15, 2, 3, 2);
+  createWall(-15, 0, i, 2, 3, 2);
+  createWall(15, 0, i, 2, 3, 2);
+}
+// Internal maze walls
+const mazeWalls = [
+  [2, 0, -5], [4, 0, -5], [6, 0, -5], [8, 0, -3], [8, 0, -1],
+  [-4, 0, 2], [-2, 0, 2], [0, 0, 4], [2, 0, 6], [4, 0, 6],
+  [-8, 0, -8], [-6, 0, -6], [10, 0, 4], [10, 0, 6], [12, 0, 8],
+  [-10, 0, 5], [-8, 0, 7], [5, 0, 10], [7, 0, 10]
+];
+mazeWalls.forEach(([x, y, z]) => createWall(x, y, z, 2, 2.5, 2, 0x6666cc));
+
+// Collectibles
+const collectPositions = [
+  [3, -8], [-5, -3], [7, 2], [-9, 4], [11, -2], [0, 8], [-3, 10], [9, 9]
+];
+collectPositions.forEach(([x, z]) => createCollectible(x, z));
+
+// Exit
+createExit(12, 12);
+
+// Physics
+let velocity = new THREE.Vector3();
+let onGround = true;
+const gravity = -0.015;
+const jumpSpeed = 0.28;
+const moveSpeed = 0.12;
+let yaw = 0;
+
+let score = 0;
+let startTime = Date.now();
+let gameWon = false;
+const scoreEl = document.getElementById('score');
+const timeEl = document.getElementById('time');
+const messageEl = document.getElementById('message');
+
+// Input
+const keys = {};
+window.addEventListener('keydown', e => keys[e.code] = true);
+window.addEventListener('keyup', e => keys[e.code] = false);
+
+let mouseX = 0;
+let isPointerLocked = false;
+document.addEventListener('click', () => {
+  if (!isPointerLocked && !gameWon) renderer.domElement.requestPointerLock();
+});
+document.addEventListener('pointerlockchange', () => {
+  isPointerLocked = document.pointerLockElement === renderer.domElement;
+});
+document.addEventListener('mousemove', e => {
+  if (isPointerLocked) {
+    mouseX += e.movementX * 0.003;
+    yaw = -mouseX;
+  }
+});
+
+let gamepadIndex = null;
+window.addEventListener('gamepadconnected', e => { gamepadIndex = e.gamepad.index; });
+window.addEventListener('gamepaddisconnected', () => { gamepadIndex = null; });
+
+function getGamepad() {
+  if (gamepadIndex === null) return null;
+  return navigator.getGamepads()[gamepadIndex];
+}
+
+function update() {
+  if (gameWon) {
+    renderer.render(scene, camera);
+    requestAnimationFrame(update);
+    return;
+  }
+
+  const elapsed = Math.floor((Date.now() - startTime) / 1000);
+  timeEl.textContent = 'Time: ' + elapsed;
+
+  // Movement
+  let mx = 0, mz = 0;
+  if (keys['KeyA'] || keys['ArrowLeft']) mx -= 1;
+  if (keys['KeyD'] || keys['ArrowRight']) mx += 1;
+  if (keys['KeyW'] || keys['ArrowUp']) mz -= 1;
+  if (keys['KeyS'] || keys['ArrowDown']) mz += 1;
+
+  const pad = getGamepad();
+  if (pad) {
+    mx += pad.axes[0] || 0;
+    mz += pad.axes[1] || 0;
+    if (pad.axes[2]) yaw -= pad.axes[2] * 0.04;
+    if (pad.buttons[0] && pad.buttons[0].pressed) keys['Space'] = true;
+  }
+
+  const len = Math.sqrt(mx*mx + mz*mz);
+  if (len > 0.1) {
+    mx /= len; mz /= len;
+  }
+
+  // Apply rotation to movement
+  const moveX = mx * Math.cos(yaw) - mz * Math.sin(yaw);
+  const moveZ = mx * Math.sin(yaw) + mz * Math.cos(yaw);
+  velocity.x = moveX * moveSpeed;
+  velocity.z = moveZ * moveSpeed;
+
+  // Gravity
+  if (!onGround) velocity.y += gravity;
+  else velocity.y = Math.max(0, velocity.y);
+
+  // Jump
+  if (keys['Space'] && onGround) {
+    velocity.y = jumpSpeed;
+    onGround = false;
+  }
+
+  // Apply velocity
+  const nextPos = player.position.clone().add(velocity);
+
+  // Wall collision (simple AABB)
+  onGround = false;
+  for (const wall of walls) {
+    const pBox = new THREE.Box3().setFromObject(player);
+    pBox.translate(velocity);
+    const wBox = new THREE.Box3().setFromObject(wall);
+    if (pBox.intersectsBox(wBox)) {
+      // Separate axes roughly
+      if (Math.abs(velocity.y) > 0 && player.position.y > wall.position.y) {
+        nextPos.y = wall.position.y + wall.geometry.parameters.height / 2 + player.geometry.parameters.height / 2;
+        velocity.y = 0;
+        onGround = true;
+      } else {
+        // Horizontal collision - stop that axis
+        const dx = Math.abs(player.position.x - wall.position.x);
+        const dz = Math.abs(player.position.z - wall.position.z);
+        if (dx > dz) {
+          nextPos.x = player.position.x;
+          velocity.x = 0;
+        } else {
+          nextPos.z = player.position.z;
+          velocity.z = 0;
+        }
+      }
+    }
+  }
+  // Ground check
+  if (nextPos.y <= 0.7) {
+    nextPos.y = 0.7;
+    velocity.y = 0;
+    onGround = true;
+  }
+
+  player.position.copy(nextPos);
+  player.rotation.y = yaw;
+
+  // Collect
+  for (let i = collectibles.length - 1; i >= 0; i--) {
+    const c = collectibles[i];
+    if (player.position.distanceTo(c.position) < 1.0) {
+      scene.remove(c);
+      collectibles.splice(i, 1);
+      score += 50;
+      scoreEl.textContent = 'Score: ' + score;
+    }
+  }
+
+  // Win check
+  if (exit && player.position.distanceTo(exit.position) < 1.5) {
+    gameWon = true;
+    messageEl.style.display = 'block';
+    score += Math.max(0, 300 - elapsed * 2);
+    scoreEl.textContent = 'Score: ' + score;
+    setTimeout(() => alert('You escaped the maze! Final Score: ' + score), 500);
+  }
+
+  // Camera follow third-person
+  const camOffset = new THREE.Vector3(Math.sin(yaw) * 8, 5, Math.cos(yaw) * 8);
+  camera.position.copy(player.position).add(camOffset);
+  camera.lookAt(player.position);
+
+  renderer.render(scene, camera);
+  requestAnimationFrame(update);
+}
+update();
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
