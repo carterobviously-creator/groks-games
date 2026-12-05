@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>8-Bit Voxel Soar</title>
+<style>
+body { margin: 0; overflow: hidden; background: #000; font-family: 'Courier New', monospace; }
+#ui {
+  position: absolute; top: 12px; left: 12px; color: #0ff;
+  text-shadow: 2px 2px #000, 0 0 8px #0ff; font-size: 15px; z-index: 10;
+  pointer-events: none;
+}
+#score { font-size: 26px; color: #0f0; }
+#message {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  color: #fff; font-size: 32px; text-align: center; text-shadow: 3px 3px #000;
+  display: none; z-index: 20;
+}
+canvas { image-rendering: pixelated; image-rendering: crisp-edges; display: block; }
+</style>
+</head>
+<body>
+<div id="ui">
+  <div id="score">Score: 0</div>
+  <div>WASD / Arrows / Left Stick — fly</div>
+  <div>Space / A — boost | Collect cyan rings, avoid red voxels!</div>
+</div>
+<div id="message"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function () {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x0a0a1a);
+  scene.fog = new THREE.Fog(0x0a0a1a, 25, 90);
+
+  const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 200);
+  const renderer = new THREE.WebGLRenderer({ antialias: false });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(1);
+  document.body.appendChild(renderer.domElement);
+
+  // Lights
+  scene.add(new THREE.AmbientLight(0x334455, 0.7));
+  const sun = new THREE.DirectionalLight(0xffffff, 0.9);
+  sun.position.set(10, 20, 10);
+  scene.add(sun);
+
+  // Player ship (simple voxel craft)
+  const shipGroup = new THREE.Group();
+  const bodyMat = new THREE.MeshLambertMaterial({ color: 0x00ff88 });
+  const accentMat = new THREE.MeshLambertMaterial({ color: 0x00aaff });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.4, 1.8), bodyMat);
+  const wingL = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.15, 1.0), accentMat);
+  wingL.position.set(-0.9, 0, 0.1);
+  const wingR = wingL.clone();
+  wingR.position.x = 0.9;
+  const cockpit = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.35, 0.6), new THREE.MeshLambertMaterial({ color: 0x88ffff }));
+  cockpit.position.set(0, 0.3, 0.2);
+  shipGroup.add(body, wingL, wingR, cockpit);
+  shipGroup.position.set(0, 0, 0);
+  scene.add(shipGroup);
+
+  // Camera follows behind
+  const camOffset = new THREE.Vector3(0, 4, 10);
+
+  // Stars / background particles
+  const starGeo = new THREE.BufferGeometry();
+  const starCount = 400;
+  const starPos = new Float32Array(starCount * 3);
+  for (let i = 0; i < starCount * 3; i++) starPos[i] = (Math.random() - 0.5) * 200;
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+  const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xaaccff, size: 0.15 }));
+  scene.add(stars);
+
+  // Rings (collectibles) and obstacles
+  const rings = [];
+  const obstacles = [];
+  const RING_COLOR = 0x00ffff;
+  const OBS_COLOR = 0xff2244;
+
+  function spawnRing(z) {
+    const geo = new THREE.TorusGeometry(1.4, 0.25, 8, 16);
+    const mat = new THREE.MeshBasicMaterial({ color: RING_COLOR, wireframe: false });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set((Math.random() - 0.5) * 18, (Math.random() - 0.5) * 10, z);
+    mesh.rotation.x = Math.PI / 2;
+    scene.add(mesh);
+    rings.push(mesh);
+  }
+
+  function spawnObstacle(z) {
+    const size = 0.8 + Math.random() * 1.4;
+    const geo = new THREE.BoxGeometry(size, size, size);
+    const mat = new THREE.MeshLambertMaterial({ color: OBS_COLOR });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set((Math.random() - 0.5) * 22, (Math.random() - 0.5) * 12, z);
+    mesh.userData.spin = (Math.random() - 0.5) * 0.05;
+    scene.add(mesh);
+    obstacles.push(mesh);
+  }
+
+  // Initial content
+  for (let i = 0; i < 12; i++) {
+    spawnRing(-20 - i * 18);
+    if (i > 1) spawnObstacle(-15 - i * 14);
+  }
+
+  // Input
+  const keys = {};
+  window.addEventListener('keydown', e => { keys[e.code] = true; if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault(); });
+  window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+  let gamepadIndex = null;
+  window.addEventListener('gamepadconnected', e => { gamepadIndex = e.gamepad.index; });
+  window.addEventListener('gamepaddisconnected', () => { gamepadIndex = null; });
+
+  function getPad() {
+    if (gamepadIndex === null) return null;
+    const pads = navigator.getGamepads();
+    return pads[gamepadIndex] || null;
+  }
+
+  // State
+  let score = 0;
+  let speed = 0.35;
+  let boost = 0;
+  let alive = true;
+  let distance = 0;
+  const scoreEl = document.getElementById('score');
+  const msgEl = document.getElementById('message');
+
+  const velocity = new THREE.Vector3();
+  const maxSpeed = 0.28;
+
+  function resetGame() {
+    score = 0;
+    speed = 0.35;
+    boost = 0;
+    alive = true;
+    distance = 0;
+    shipGroup.position.set(0, 0, 0);
+    velocity.set(0, 0, 0);
+    // Clear old
+    [...rings, ...obstacles].forEach(m => scene.remove(m));
+    rings.length = 0;
+    obstacles.length = 0;
+    for (let i = 0; i < 12; i++) {
+      spawnRing(-20 - i * 18);
+      if (i > 1) spawnObstacle(-15 - i * 14);
+    }
+    msgEl.style.display = 'none';
+    scoreEl.textContent = 'Score: 0';
+  }
+
+  function gameOver() {
+    alive = false;
+    msgEl.innerHTML = 'CRASHED!<br><span style="font-size:18px">Score: ' + score + '<br>Press R or Start to retry</span>';
+    msgEl.style.display = 'block';
+  }
+
+  // Collision helper (AABB rough)
+  function near(a, b, r) {
+    return a.position.distanceTo(b.position) < r;
+  }
+
+  let lastTime = performance.now();
+  function animate(now) {
+    requestAnimationFrame(animate);
+    const dt = Math.min((now - lastTime) / 16.67, 2); // normalize ~60fps
+    lastTime = now;
+
+    if (!alive) {
+      // still render
+      renderer.render(scene, camera);
+      // restart check
+      const pad = getPad();
+      if (keys['KeyR'] || (pad && pad.buttons[9] && pad.buttons[9].pressed)) {
+        keys['KeyR'] = false;
+        resetGame();
+      }
+      return;
+    }
+
+    // Input
+    let dx = 0, dy = 0, boostPressed = false;
+    if (keys['KeyA'] || keys['ArrowLeft']) dx -= 1;
+    if (keys['KeyD'] || keys['ArrowRight']) dx += 1;
+    if (keys['KeyW'] || keys['ArrowUp']) dy += 1;
+    if (keys['KeyS'] || keys['ArrowDown']) dy -= 1;
+    if (keys['Space']) boostPressed = true;
+
+    const pad = getPad();
+    if (pad) {
+      const lx = pad.axes[0] || 0;
+      const ly = pad.axes[1] || 0;
+      if (Math.abs(lx) > 0.15) dx += lx;
+      if (Math.abs(ly) > 0.15) dy -= ly; // invert Y for natural feel
+      if (pad.buttons[0] && pad.buttons[0].pressed) boostPressed = true; // A
+    }
+
+    // Apply velocity
+    velocity.x += dx * 0.018 * dt;
+    velocity.y += dy * 0.015 * dt;
+    velocity.x *= 0.92;
+    velocity.y *= 0.92;
+    velocity.x = Math.max(-maxSpeed, Math.min(maxSpeed, velocity.x));
+    velocity.y = Math.max(-maxSpeed * 0.85, Math.min(maxSpeed * 0.85, velocity.y));
+
+    if (boostPressed && boost < 100) {
+      boost += 1.2 * dt;
+      speed = 0.55 + Math.min(boost, 40) * 0.004;
+    } else {
+      boost = Math.max(0, boost - 0.6 * dt);
+      speed = 0.32 + Math.min(distance * 0.00015, 0.25);
+    }
+
+    shipGroup.position.x += velocity.x * dt * 12;
+    shipGroup.position.y += velocity.y * dt * 12;
+    // Soft bounds
+    shipGroup.position.x = Math.max(-14, Math.min(14, shipGroup.position.x));
+    shipGroup.position.y = Math.max(-8, Math.min(8, shipGroup.position.y));
+
+    // Slight bank
+    shipGroup.rotation.z = -velocity.x * 2.2;
+    shipGroup.rotation.x = velocity.y * 1.2;
+
+    // Move world toward player (infinite)
+    const move = speed * dt * 8;
+    distance += move;
+    rings.forEach(r => { r.position.z += move; r.rotation.z += 0.04 * dt; });
+    obstacles.forEach(o => {
+      o.position.z += move;
+      o.rotation.x += o.userData.spin * dt;
+      o.rotation.y += o.userData.spin * 0.7 * dt;
+    });
+
+    // Recycle / spawn
+    for (let i = rings.length - 1; i >= 0; i--) {
+      if (rings[i].position.z > 12) {
+        scene.remove(rings[i]);
+        rings.splice(i, 1);
+        spawnRing(-70 - Math.random() * 30);
+      }
+    }
+    for (let i = obstacles.length - 1; i >= 0; i--) {
+      if (obstacles[i].position.z > 12) {
+        scene.remove(obstacles[i]);
+        obstacles.splice(i, 1);
+        spawnObstacle(-80 - Math.random() * 40);
+      }
+    }
+
+    // Collect rings
+    for (let i = rings.length - 1; i >= 0; i--) {
+      if (near(shipGroup, rings[i], 2.2)) {
+        score += 50;
+        scene.remove(rings[i]);
+        rings.splice(i, 1);
+        spawnRing(-90 - Math.random() * 20);
+        // tiny flash via color
+        bodyMat.color.setHex(0xffffff);
+        setTimeout(() => bodyMat.color.setHex(0x00ff88), 80);
+      }
+    }
+
+    // Collide obstacles
+    for (let i = 0; i < obstacles.length; i++) {
+      if (near(shipGroup, obstacles[i], 1.6)) {
+        gameOver();
+        break;
+      }
+    }
+
+    // Score from distance
+    scoreEl.textContent = 'Score: ' + Math.floor(score + distance * 0.4);
+
+    // Camera
+    const target = shipGroup.position.clone().add(camOffset);
+    camera.position.lerp(target, 0.12);
+    camera.lookAt(shipGroup.position.x, shipGroup.position.y + 0.5, shipGroup.position.z - 4);
+
+    // Subtle star drift
+    stars.rotation.y += 0.0003 * dt;
+
+    renderer.render(scene, camera);
+  }
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  requestAnimationFrame(animate);
+})();
+</script>
+</body>
+</html>
