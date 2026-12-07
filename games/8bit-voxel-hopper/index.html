@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>8-Bit Voxel Hopper</title>
+<style>
+body { margin: 0; overflow: hidden; background: #000; font-family: 'Courier New', monospace; }
+#ui { position: absolute; top: 10px; left: 10px; color: #0ff; text-shadow: 2px 2px #000; font-size: 15px; z-index: 10; pointer-events: none; }
+#score { font-size: 24px; color: #0f0; }
+#lives { color: #f66; }
+#msg { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); color: #0ff; font-size: 28px; text-align: center; text-shadow: 3px 3px #000; display: none; z-index: 20; }
+canvas { image-rendering: pixelated; image-rendering: crisp-edges; display: block; }
+</style>
+</head>
+<body>
+<div id="ui">
+  <div id="score">Score: 0</div>
+  <div id="lives">Lives: 3</div>
+  <div>WASD / Stick · Space / A to Jump · Boost pads glow</div>
+  <div>Collect cyan crystals · Don't fall!</div>
+</div>
+<div id="msg"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a0a1a);
+scene.fog = new THREE.Fog(0x0a0a1a, 15, 60);
+
+const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 100);
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(1);
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.AmbientLight(0x334466, 0.7));
+const sun = new THREE.DirectionalLight(0xaaccff, 0.9);
+sun.position.set(8, 20, 6);
+scene.add(sun);
+
+// Player (stacked voxel look)
+const player = new THREE.Group();
+const body = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.7, 0.7), new THREE.MeshLambertMaterial({ color: 0x00ff88 }));
+const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.4, 0.5), new THREE.MeshLambertMaterial({ color: 0x88ffcc }));
+head.position.y = 0.55;
+const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.08), new THREE.MeshBasicMaterial({ color: 0x000000 }));
+eyeL.position.set(-0.12, 0.05, 0.26);
+const eyeR = eyeL.clone(); eyeR.position.x = 0.12;
+head.add(eyeL, eyeR);
+player.add(body, head);
+player.position.set(0, 3, 0);
+scene.add(player);
+
+const velocity = new THREE.Vector3();
+let onGround = false;
+let score = 0;
+let lives = 3;
+let gameOver = false;
+const moveSpeed = 0.18;
+const jumpSpeed = 0.32;
+const gravity = -0.015;
+const scoreEl = document.getElementById('score');
+const livesEl = document.getElementById('lives');
+const msgEl = document.getElementById('msg');
+
+const platforms = [];
+const crystals = [];
+const boosts = [];
+
+function makePlatform(x, y, z, w, d, color, isBoost) {
+  const h = 0.4;
+  const geo = new THREE.BoxGeometry(w, h, d);
+  const mat = new THREE.MeshLambertMaterial({ color: isBoost ? 0xffaa00 : color });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(x, y, z);
+  mesh.userData = { w, h, d, isBoost: !!isBoost };
+  scene.add(mesh);
+  platforms.push(mesh);
+  if (isBoost) boosts.push(mesh);
+  return mesh;
+}
+
+function makeCrystal(x, y, z) {
+  const geo = new THREE.BoxGeometry(0.35, 0.55, 0.35);
+  const mat = new THREE.MeshBasicMaterial({ color: 0x00ffff });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(x, y, z);
+  mesh.rotation.y = Math.random() * Math.PI;
+  scene.add(mesh);
+  crystals.push(mesh);
+}
+
+// Starting platform
+makePlatform(0, 0, 0, 8, 8, 0x3344aa, false);
+
+// Generate a path of platforms
+const colors = [0x2233aa, 0x4455cc, 0x2a2a66, 0x5566dd];
+for (let i = 1; i < 35; i++) {
+  const z = -i * 5.5 + (Math.random() - 0.5) * 1.5;
+  const x = Math.sin(i * 0.7) * 7 + (Math.random() - 0.5) * 4;
+  const y = Math.sin(i * 0.4) * 2.2 + Math.random() * 1.5;
+  const w = 2.2 + Math.random() * 2.5;
+  const d = 2.2 + Math.random() * 2;
+  const isBoost = Math.random() < 0.18;
+  makePlatform(x, y, z, w, d, colors[i % colors.length], isBoost);
+  if (Math.random() < 0.55) {
+    makeCrystal(x + (Math.random() - 0.5) * (w * 0.4), y + 1.1, z + (Math.random() - 0.5) * (d * 0.4));
+  }
+}
+
+// Input
+const keys = {};
+window.addEventListener('keydown', e => { keys[e.code] = true; if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault(); });
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+let gamepadIndex = null;
+window.addEventListener('gamepadconnected', e => { gamepadIndex = e.gamepad.index; });
+window.addEventListener('gamepaddisconnected', () => { gamepadIndex = null; });
+
+function getPad() {
+  if (gamepadIndex === null) return null;
+  return navigator.getGamepads()[gamepadIndex];
+}
+
+function resetPlayer() {
+  player.position.set(0, 4, 0);
+  velocity.set(0, 0, 0);
+  onGround = false;
+}
+
+function showMsg(text, ms) {
+  msgEl.textContent = text;
+  msgEl.style.display = 'block';
+  if (ms) setTimeout(() => { msgEl.style.display = 'none'; }, ms);
+}
+
+function update() {
+  if (gameOver) {
+    renderer.render(scene, camera);
+    requestAnimationFrame(update);
+    return;
+  }
+
+  let mx = 0, mz = 0;
+  if (keys['KeyA'] || keys['ArrowLeft']) mx -= 1;
+  if (keys['KeyD'] || keys['ArrowRight']) mx += 1;
+  if (keys['KeyW'] || keys['ArrowUp']) mz -= 1;
+  if (keys['KeyS'] || keys['ArrowDown']) mz += 1;
+
+  const pad = getPad();
+  if (pad) {
+    mx += Math.abs(pad.axes[0]) > 0.15 ? pad.axes[0] : 0;
+    mz += Math.abs(pad.axes[1]) > 0.15 ? pad.axes[1] : 0;
+    if (pad.buttons[0] && pad.buttons[0].pressed) keys['Space'] = true;
+    else if (!keys['Space']) keys['Space'] = false;
+  }
+
+  const len = Math.hypot(mx, mz);
+  if (len > 1) { mx /= len; mz /= len; }
+  velocity.x = mx * moveSpeed;
+  velocity.z = mz * moveSpeed;
+
+  if (!onGround) velocity.y += gravity;
+  if ((keys['Space'] || keys['KeyJ']) && onGround) {
+    velocity.y = jumpSpeed;
+    onGround = false;
+  }
+
+  player.position.add(velocity);
+
+  // Platform collisions (simple top surface)
+  onGround = false;
+  for (const p of platforms) {
+    const halfW = p.userData.w / 2;
+    const halfD = p.userData.d / 2;
+    const top = p.position.y + p.userData.h / 2;
+    const px = player.position.x;
+    const pz = player.position.z;
+    const py = player.position.y - 0.35; // feet approx
+
+    if (Math.abs(px - p.position.x) < halfW + 0.3 &&
+        Math.abs(pz - p.position.z) < halfD + 0.3 &&
+        py <= top + 0.15 && py >= top - 0.6 && velocity.y <= 0.05) {
+      player.position.y = top + 0.7;
+      velocity.y = 0;
+      onGround = true;
+      if (p.userData.isBoost) {
+        velocity.y = jumpSpeed * 1.7;
+        onGround = false;
+        // tiny visual feedback
+        p.material.emissive = new THREE.Color(0x442200);
+        setTimeout(() => { if (p.material) p.material.emissive = new THREE.Color(0x000000); }, 120);
+      }
+    }
+  }
+
+  // Collect crystals
+  for (let i = crystals.length - 1; i >= 0; i--) {
+    const c = crystals[i];
+    c.rotation.y += 0.04;
+    c.position.y += Math.sin(Date.now() * 0.004 + i) * 0.003;
+    if (player.position.distanceTo(c.position) < 1.1) {
+      scene.remove(c);
+      crystals.splice(i, 1);
+      score += 15;
+      scoreEl.textContent = 'Score: ' + score;
+    }
+  }
+
+  // Fall
+  if (player.position.y < -12) {
+    lives--;
+    livesEl.textContent = 'Lives: ' + lives;
+    if (lives <= 0) {
+      gameOver = true;
+      showMsg('GAME OVER\nScore: ' + score + '\nPress R or Start to retry');
+    } else {
+      showMsg('Fell! Lives left: ' + lives, 900);
+      resetPlayer();
+      score = Math.max(0, score - 10);
+      scoreEl.textContent = 'Score: ' + score;
+    }
+  }
+
+  // Retry
+  if (gameOver && (keys['KeyR'] || (pad && pad.buttons[9] && pad.buttons[9].pressed))) {
+    gameOver = false;
+    lives = 3;
+    score = 0;
+    scoreEl.textContent = 'Score: 0';
+    livesEl.textContent = 'Lives: 3';
+    msgEl.style.display = 'none';
+    resetPlayer();
+  }
+
+  // Camera
+  const target = new THREE.Vector3(player.position.x, player.position.y + 5, player.position.z + 9);
+  camera.position.lerp(target, 0.08);
+  camera.lookAt(player.position.x, player.position.y + 0.5, player.position.z);
+
+  // Mild player tilt for feedback
+  player.rotation.z = -velocity.x * 0.4;
+  player.rotation.x = velocity.z * 0.15;
+
+  renderer.render(scene, camera);
+  requestAnimationFrame(update);
+}
+update();
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>

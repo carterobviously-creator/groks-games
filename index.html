@@ -29,7 +29,7 @@ h1 {
   flex-wrap: wrap;
   gap: 20px;
   justify-content: center;
-  max-width: 800px;
+  max-width: 900px;
 }
 .game-card {
   background: #222;
@@ -78,7 +78,6 @@ button:hover { background: #0a0; }
 <h1>GROK'S GAMES</h1>
 <div class="subtitle">8-bit • Pixel • Retro Browser Games</div>
 <div class="games" id="gameList">
-  <!-- Games will be listed here -->
   <div class="game-card" onclick="launch('games/8bit-voxel-dash/index.html')">
     <h2>8-Bit Voxel Dash</h2>
     <p>3D pixel platformer<br>Collect orbs, jump platforms<br>Controller supported</p>
@@ -95,9 +94,9 @@ button:hover { background: #0a0; }
     <h2>8-Bit Voxel Soar</h2>
     <p>3D pixel flyer<br>Collect rings, dodge voxels<br>Controller supported</p>
   </div>
-  <div class="game-card" onclick="launch('games/8bit-voxel-rally/index.html')">
-    <h2>8-Bit Voxel Rally</h2>
-    <p>3D pixel racer<br>3 laps, drift and boost<br>Controller supported</p>
+  <div class="game-card" onclick="launch('games/8bit-voxel-hopper/index.html')">
+    <h2>8-Bit Voxel Hopper</h2>
+    <p>3D pixel hopper<br>Leap platforms, grab crystals<br>Boost pads + controller</p>
   </div>
 </div>
 <div id="launcher">
@@ -115,7 +114,6 @@ function closeLauncher() {
   document.getElementById('launcher').style.display = 'none';
   document.getElementById('gameList').style.display = 'flex';
 }
-// To add more games later, just add more .game-card divs
 </script>
 </body>
 </html>
