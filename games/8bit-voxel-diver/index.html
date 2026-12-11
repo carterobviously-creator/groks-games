@@ -1,0 +1,1118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>8-Bit Voxel Diver</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #041018; overflow: hidden; }
+  body {
+    font-family: "Courier New", monospace;
+    color: #d8ffe4;
+    touch-action: none;
+    user-select: none;
+  }
+  #view { image-rendering: pixelated; image-rendering: crisp-edges; display: block; }
+  #scan {
+    position: fixed; inset: 0; pointer-events: none; z-index: 4;
+    background: repeating-linear-gradient(to bottom, rgba(0,0,0,0.18) 0 1px, transparent 1px 4px);
+  }
+  #hud {
+    position: fixed; top: 10px; left: 10px; z-index: 12;
+    text-shadow: 2px 2px #000; line-height: 1.45; max-width: min(70vw, 420px);
+  }
+  #hud b { color: #39ff14; }
+  #banner { color: #ffd24a; min-height: 1.2em; }
+  #o2 {
+    margin-top: 6px; width: 180px; height: 12px; border: 2px solid #39ff14; background: #021018;
+  }
+  #o2fill { height: 100%; width: 100%; background: #39ff14; }
+  #hint { margin-top: 6px; color: #9ad7b0; font-size: 13px; }
+  #mute {
+    margin-top: 8px; background: #39ff14; color: #041018; border: 0;
+    font-family: inherit; font-weight: 700; min-height: 36px; padding: 6px 10px;
+  }
+  #map {
+    position: fixed; top: 10px; right: 10px; z-index: 12;
+    width: 132px; height: 132px; border: 3px solid #39ff14; background: #041018;
+    image-rendering: auto;
+  }
+  #overlay {
+    position: fixed; inset: 0; z-index: 30;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(4, 12, 20, 0.78); padding: 20px;
+  }
+  #overlay[hidden] { display: none !important; }
+  .panel {
+    width: min(560px, 100%);
+    border: 4px solid #39ff14;
+    background: #071820;
+    box-shadow: 8px 8px #000;
+    padding: 22px 20px;
+    text-align: center;
+  }
+  h1 { margin: 0 0 8px; font-size: 28px; color: #39ff14; text-shadow: 3px 3px #000; }
+  #ovBody { white-space: pre-line; color: #d5ecd8; line-height: 1.45; margin: 12px 0 16px; }
+  #ovBtn {
+    background: #39ff14; color: #041018; border: 0;
+    font-family: inherit; font-weight: 800; font-size: 18px;
+    min-height: 48px; min-width: 160px; padding: 10px 22px;
+  }
+  #touch {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 16;
+    display: flex; justify-content: space-between; align-items: flex-end;
+    padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
+    pointer-events: none;
+  }
+  #touch[hidden] { display: none !important; }
+  #stick {
+    pointer-events: auto; width: 128px; height: 128px; border-radius: 50%;
+    border: 3px solid #39ff14; background: rgba(4, 16, 24, 0.55); position: relative;
+  }
+  #knob {
+    position: absolute; left: 50%; top: 50%; width: 52px; height: 52px;
+    margin: -26px 0 0 -26px; background: #39ff14;
+  }
+  #actions { pointer-events: auto; display: flex; flex-direction: column; gap: 8px; }
+  #actions button {
+    pointer-events: auto; min-width: 88px; min-height: 52px;
+    background: #39ff14; color: #041018; border: 0;
+    font-family: inherit; font-weight: 800;
+  }
+  #btnFire { background: #ffd24a; }
+  @media (pointer: coarse), (max-width: 820px) {
+    #hint { display: none; }
+    #map { width: 96px; height: 96px; }
+  }
+</style>
+</head>
+<body>
+<div id="hud" hidden>
+  <div>SCORE <b id="score">0</b> · BEST <b id="best">0</b></div>
+  <div id="hull">HULL 3/3</div>
+  <div id="level">TRENCH 1</div>
+  <div id="banner">COLLECT THE GOLD</div>
+  <div id="o2" aria-hidden="true"><div id="o2fill"></div></div>
+  <div id="hint">WASD throttle/turn · Q/E depth · SPACE torpedo · M mute</div>
+  <button type="button" id="mute">SOUND ON</button>
+</div>
+<canvas id="map" width="132" height="132" hidden></canvas>
+<div id="scan"></div>
+<div id="touch" hidden>
+  <div id="stick" aria-label="Steer and throttle"><div id="knob"></div></div>
+  <div id="actions">
+    <button type="button" id="btnUp">UP</button>
+    <button type="button" id="btnFire">FIRE</button>
+    <button type="button" id="btnDown">DOWN</button>
+  </div>
+</div>
+<div id="overlay">
+  <div class="panel">
+    <h1>8-BIT VOXEL DIVER</h1>
+    <div id="ovBody">Pilot the trench sub. Grab every gold cube.
+Blast red mines before they crack the hull.
+Cyan columns refill your air. Clear the beacon.
+
+WASD / stick — throttle and turn
+Q up · E down — depth
+SPACE / A button — torpedo</div>
+    <button type="button" id="ovBtn">START</button>
+  </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const scoreEl = $("score");
+  const bestEl = $("best");
+  const hullEl = $("hull");
+  const levelEl = $("level");
+  const bannerEl = $("banner");
+  const o2fill = $("o2fill");
+  const muteBtn = $("mute");
+  const overlay = $("overlay");
+  const ovBody = $("ovBody");
+  const ovBtn = $("ovBtn");
+  const touchLayer = $("touch");
+  const map = $("map");
+  const mapCtx = map.getContext("2d");
+  const SAVE_KEY = "voxel-diver-v1";
+
+  const held = new Set();
+  const touch = { steer: 0, throttle: 0, up: false, down: false, fire: false };
+  let qaOverride = false;
+  let qaKeys = new Set();
+  let qaSteer = null;
+  let actx = null;
+  let muted = false;
+  let best = 0;
+  try {
+    const raw = JSON.parse(localStorage.getItem(SAVE_KEY) || "{}");
+    best = Number(raw.best) || 0;
+    muted = !!raw.mute;
+  } catch (err) { /* ignore broken saves */ }
+
+  let yaw = 0;
+  let speed = 0;
+  let depthVel = 0;
+  let steerNow = 0;
+  let level = 1;
+  let score = 0;
+  let hull = 3;
+  let oxygen = 100;
+  let invuln = 0;
+  let shake = 0;
+  let cool = 0;
+  let o2hurtT = 1.4;
+  let warnT = 0.4;
+  let bannerT = 2.6;
+  let banner = "COLLECT THE GOLD";
+  let half = 18;
+  let ceiling = 12;
+  let lootLeft = 0;
+  let exitOn = false;
+  let exit = null;
+  let dead = false;
+  let state = "menu";
+  let time = 0;
+  let tuneT = 0;
+  let tuneI = 0;
+  let lastPad = null;
+  const TUNE = [146.83, 0, 196, 146.83, 220, 0, 174.61, 196, 130.81, 0, 164.81, 196];
+
+  const rocks = [];
+  const mines = [];
+  const loots = [];
+  const vents = [];
+  const fishes = [];
+  const pos = { x: 0, y: 4.2, z: 0 };
+
+  function persist() {
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify({ best, mute: muted })); } catch (err) { /* private mode */ }
+  }
+  function addScore(n) {
+    score += n;
+    if (score > best) { best = score; persist(); }
+  }
+  function toast(text) { banner = text; bannerT = 2.5; }
+  function unlock() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!actx) actx = new AC();
+    if (actx.state === "suspended") actx.resume();
+  }
+  function beep(freq, dur, type, gain, delay) {
+    if (!actx || muted || !freq) return;
+    const t0 = actx.currentTime + (delay || 0);
+    const o = actx.createOscillator();
+    const g = actx.createGain();
+    o.type = type || "square";
+    o.frequency.setValueAtTime(freq, t0);
+    g.gain.setValueAtTime(gain || 0.04, t0);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g); g.connect(actx.destination);
+    o.start(t0); o.stop(t0 + dur + 0.02);
+  }
+  function toggleMute() {
+    muted = !muted;
+    muteBtn.textContent = muted ? "SOUND OFF" : "SOUND ON";
+    persist();
+  }
+  function rumble(ms, strong) {
+    const pad = lastPad;
+    const actuator = pad && (pad.vibrationActuator || (pad.hapticActuators && pad.hapticActuators[0]));
+    if (actuator && actuator.playEffect) {
+      actuator.playEffect("dual-rumble", { duration: ms, strongMagnitude: strong, weakMagnitude: strong * 0.55 });
+    }
+  }
+
+  function setKeys(codes) {
+    qaOverride = true;
+    qaKeys = new Set(codes);
+  }
+  function setSteer(v) { qaSteer = v; }
+  window.__controlsTest = {
+    getYaw: () => yaw,
+    getSpeed: () => speed,
+    setKeys,
+    setSteer,
+  };
+
+  window.addEventListener("keydown", (e) => {
+    held.add(e.code);
+    if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
+  });
+  window.addEventListener("keyup", (e) => held.delete(e.code));
+  window.addEventListener("blur", () => held.clear());
+  document.addEventListener("visibilitychange", () => { if (document.hidden) held.clear(); });
+  document.addEventListener("pointerdown", unlock);
+  muteBtn.addEventListener("click", (e) => { e.stopPropagation(); unlock(); toggleMute(); });
+  window.addEventListener("gamepadconnected", (e) => { toast("PAD LINKED"); lastPad = e.gamepad; });
+
+  function readInput() {
+    const codes = qaOverride ? qaKeys : held;
+    let steer = 0;
+    let throttle = 0;
+    let up = false;
+    let down = false;
+    let fire = false;
+    let start = false;
+    if (codes.has("KeyA") || codes.has("ArrowLeft")) steer += 1;
+    if (codes.has("KeyD") || codes.has("ArrowRight")) steer -= 1;
+    if (codes.has("KeyW") || codes.has("ArrowUp")) throttle += 1;
+    if (codes.has("KeyS") || codes.has("ArrowDown")) throttle -= 1;
+    if (codes.has("KeyQ") || codes.has("KeyR")) up = true;
+    if (codes.has("KeyE") || codes.has("KeyF")) down = true;
+    if (codes.has("Space") || codes.has("KeyJ")) fire = true;
+    if (codes.has("Enter")) start = true;
+    if (!qaOverride) {
+      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      for (const p of pads) {
+        if (!p) continue;
+        lastPad = p;
+        const ax = p.axes[0] || 0;
+        const ay = p.axes[1] || 0;
+        const ry = p.axes[3] || 0;
+        if (Math.abs(ax) > 0.18) steer -= ax;
+        if (Math.abs(ay) > 0.18) throttle -= ay;
+        if (ry < -0.35) up = true;
+        if (ry > 0.35) down = true;
+        const b = p.buttons;
+        if (b[14] && b[14].pressed) steer += 1;
+        if (b[15] && b[15].pressed) steer -= 1;
+        if (b[12] && b[12].pressed) throttle += 1;
+        if (b[13] && b[13].pressed) throttle -= 1;
+        if ((b[0] && b[0].pressed) || (b[5] && b[5].pressed) || (b[7] && (b[7].pressed || b[7].value > 0.4))) fire = true;
+        if (b[4] && b[4].pressed) up = true;
+        if (b[6] && (b[6].pressed || b[6].value > 0.4)) down = true;
+        if ((b[9] && b[9].pressed) || (b[8] && b[8].pressed)) start = true;
+      }
+      steer += touch.steer;
+      throttle += touch.throttle;
+      if (touch.up) up = true;
+      if (touch.down) down = true;
+      if (touch.fire) fire = true;
+    }
+    if (qaSteer != null) steer = qaSteer;
+    return {
+      steer: Math.max(-1, Math.min(1, steer)),
+      throttle: Math.max(-1, Math.min(1, throttle)),
+      up, down, fire, start,
+    };
+  }
+
+  const stick = $("stick");
+  const knob = $("knob");
+  let stickId = null;
+  function moveStick(e) {
+    const rect = stick.getBoundingClientRect();
+    const ox = rect.left + rect.width / 2;
+    const oy = rect.top + rect.height / 2;
+    let dx = e.clientX - ox;
+    let dy = e.clientY - oy;
+    const mag = Math.hypot(dx, dy) || 1;
+    const max = 40;
+    const k = Math.min(max, mag);
+    const nx = dx / mag;
+    const ny = dy / mag;
+    knob.style.transform = "translate(" + (nx * k) + "px," + (ny * k) + "px)";
+    const amp = k / max;
+    touch.steer = -nx * amp;
+    touch.throttle = -ny * amp;
+  }
+  stick.addEventListener("pointerdown", (e) => {
+    stickId = e.pointerId;
+    stick.setPointerCapture(e.pointerId);
+    moveStick(e);
+    e.preventDefault();
+  });
+  stick.addEventListener("pointermove", (e) => { if (e.pointerId === stickId) moveStick(e); });
+  function endStick(e) {
+    if (e && e.pointerId !== stickId) return;
+    stickId = null;
+    knob.style.transform = "translate(0px,0px)";
+    touch.steer = 0;
+    touch.throttle = 0;
+  }
+  stick.addEventListener("pointerup", endStick);
+  stick.addEventListener("pointercancel", endStick);
+  function holdButton(el, key) {
+    const set = (v) => { touch[key] = v; };
+    el.addEventListener("pointerdown", (e) => {
+      el.setPointerCapture(e.pointerId);
+      set(true);
+      e.preventDefault();
+    });
+    el.addEventListener("pointerup", () => set(false));
+    el.addEventListener("pointercancel", () => set(false));
+  }
+  holdButton($("btnUp"), "up");
+  holdButton($("btnDown"), "down");
+  holdButton($("btnFire"), "fire");
+
+  function layoutChrome() {
+    const coarse = window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 820;
+    touchLayer.hidden = !coarse;
+  }
+
+  if (!window.THREE) {
+    ovBody.textContent = "The 3D engine did not load. Check your connection and reload.";
+    ovBtn.hidden = true;
+    return;
+  }
+
+  const THREE = window.THREE;
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x041422);
+  scene.fog = new THREE.Fog(0x062033, 16, 46);
+  const camera = new THREE.PerspectiveCamera(68, 1, 0.1, 120);
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+  } catch (err) {
+    ovBody.textContent = "WebGL is unavailable in this browser.";
+    ovBtn.hidden = true;
+    return;
+  }
+  if (!renderer.getContext()) {
+    ovBody.textContent = "WebGL is unavailable in this browser.";
+    ovBtn.hidden = true;
+    return;
+  }
+  renderer.setPixelRatio(1);
+  renderer.domElement.id = "view";
+  document.body.insertBefore(renderer.domElement, document.body.firstChild);
+  scene.add(new THREE.AmbientLight(0x9ec6e4, 0.9));
+  const dir = new THREE.DirectionalLight(0xffffff, 0.55);
+  dir.position.set(-10, 18, 8);
+  scene.add(dir);
+
+  const matHull = new THREE.MeshLambertMaterial({ color: 0x2ee66a });
+  const matHullDark = new THREE.MeshLambertMaterial({ color: 0x178a3e });
+  const matMetal = new THREE.MeshLambertMaterial({ color: 0x9bb0c3 });
+  const matLamp = new THREE.MeshBasicMaterial({ color: 0xffe14a });
+  const matSand = new THREE.MeshLambertMaterial({ color: 0xc2a15a });
+  const matWall = new THREE.MeshLambertMaterial({ color: 0x1c4a68 });
+  const matKelp = new THREE.MeshLambertMaterial({ color: 0x1f8a45 });
+  const matRock = new THREE.MeshLambertMaterial({ color: 0x6d6258 });
+  const matRockDark = new THREE.MeshLambertMaterial({ color: 0x3e4a55 });
+  const matGold = new THREE.MeshBasicMaterial({ color: 0xffd24a });
+  const matMine = new THREE.MeshBasicMaterial({ color: 0xff3344 });
+  const matShot = new THREE.MeshBasicMaterial({ color: 0xf2fff6 });
+  const matBubble = new THREE.MeshBasicMaterial({ color: 0x8aefff });
+  const matFish = new THREE.MeshLambertMaterial({ color: 0x7ee0c8 });
+  const matExit = new THREE.MeshBasicMaterial({ color: 0xfff1a8 });
+
+  const geoTile = new THREE.BoxGeometry(2, 1, 2);
+  const geoUnit = new THREE.BoxGeometry(1, 1, 1);
+  const geoKelp = new THREE.BoxGeometry(0.35, 2, 0.35);
+  const geoGold = new THREE.BoxGeometry(0.72, 0.72, 0.72);
+  const geoMine = new THREE.BoxGeometry(0.9, 0.9, 0.9);
+  const geoSpike = new THREE.BoxGeometry(0.22, 0.7, 0.22);
+  const geoShot = new THREE.BoxGeometry(0.22, 0.22, 0.7);
+  const geoSpark = new THREE.BoxGeometry(0.18, 0.18, 0.18);
+  const geoBit = new THREE.BoxGeometry(0.32, 0.32, 0.32);
+  const geoFishBody = new THREE.BoxGeometry(0.72, 0.28, 0.36);
+  const geoFishTail = new THREE.BoxGeometry(0.26, 0.24, 0.26);
+  const geoCap = new THREE.BoxGeometry(1.5, 0.28, 1.5);
+
+  const MAX_TILES = 1600;
+  const MAX_KELP = 220;
+  const floorMesh = new THREE.InstancedMesh(geoTile, matSand, MAX_TILES);
+  const kelpMesh = new THREE.InstancedMesh(geoKelp, matKelp, MAX_KELP);
+  floorMesh.frustumCulled = false;
+  kelpMesh.frustumCulled = false;
+  scene.add(floorMesh);
+  scene.add(kelpMesh);
+  const dummy = new THREE.Object3D();
+  const color = new THREE.Color();
+
+  const walls = [];
+  for (let i = 0; i < 4; i++) {
+    const mesh = new THREE.Mesh(geoUnit, matWall);
+    scene.add(mesh);
+    walls.push(mesh);
+  }
+  function setWall(mesh, x, y, z, w, h, d) {
+    mesh.position.set(x, y, z);
+    mesh.scale.set(w, h, d);
+  }
+
+  const worldGroup = new THREE.Group();
+  scene.add(worldGroup);
+
+  function voxel(parent, w, h, d, x, y, z, mat) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    mesh.position.set(x, y, z);
+    parent.add(mesh);
+    return mesh;
+  }
+  const sub = new THREE.Group();
+  voxel(sub, 1.8, 0.78, 2.5, 0, 0, 0, matHull);
+  voxel(sub, 1.05, 0.5, 0.85, 0, 0.02, 1.45, matHull);
+  voxel(sub, 0.5, 0.3, 0.42, 0, 0.02, 1.95, matHullDark);
+  voxel(sub, 1.45, 0.28, 1.7, 0, -0.42, -0.05, matHullDark);
+  voxel(sub, 0.72, 0.55, 0.8, 0, 0.62, -0.15, matHullDark);
+  voxel(sub, 0.16, 0.46, 0.16, 0.18, 1.05, 0.05, matMetal);
+  voxel(sub, 0.24, 0.24, 0.24, 0, 0.16, 2.15, matLamp);
+  voxel(sub, 0.16, 0.72, 0.5, -1.0, 0, -0.55, matHullDark);
+  voxel(sub, 0.16, 0.72, 0.5, 1.0, 0, -0.55, matHullDark);
+  voxel(sub, 0.16, 0.55, 0.42, 0, 0.62, -0.9, matHullDark);
+  voxel(sub, 0.4, 0.4, 0.32, 0, 0, -1.35, matMetal);
+  const prop = new THREE.Group();
+  voxel(prop, 0.12, 0.95, 0.16, 0, 0, 0, matMetal);
+  voxel(prop, 0.95, 0.12, 0.16, 0, 0, 0, matMetal);
+  prop.position.set(0, 0, -1.58);
+  sub.add(prop);
+  const lamp = new THREE.PointLight(0xffe7a0, 1.35, 24);
+  lamp.position.set(0, 0.2, 1.8);
+  sub.add(lamp);
+  scene.add(sub);
+
+  const sparks = [];
+  for (let i = 0; i < 48; i++) {
+    const mesh = new THREE.Mesh(geoSpark, new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    mesh.visible = false;
+    scene.add(mesh);
+    sparks.push({ mesh, life: 0, vx: 0, vy: 0, vz: 0 });
+  }
+  function burst(x, y, z, hex, n) {
+    let left = n;
+    for (const s of sparks) {
+      if (left <= 0) break;
+      if (s.life > 0) continue;
+      s.life = 0.28 + Math.random() * 0.28;
+      s.mesh.visible = true;
+      s.mesh.material.color.setHex(hex);
+      s.mesh.position.set(x, y, z);
+      s.vx = (Math.random() - 0.5) * 8;
+      s.vy = Math.random() * 6;
+      s.vz = (Math.random() - 0.5) * 8;
+      left--;
+    }
+  }
+
+  const torps = [];
+  for (let i = 0; i < 6; i++) {
+    const mesh = new THREE.Mesh(geoShot, matShot);
+    mesh.visible = false;
+    scene.add(mesh);
+    torps.push({ mesh, life: 0, x: 0, y: 0, z: 0, dx: 0, dz: 0 });
+  }
+
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0;
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function wipeDynamics() {
+    for (let i = worldGroup.children.length - 1; i >= 0; i--) worldGroup.remove(worldGroup.children[i]);
+    rocks.length = 0;
+    mines.length = 0;
+    loots.length = 0;
+    vents.length = 0;
+    fishes.length = 0;
+    exit = null;
+    exitOn = false;
+    for (const t of torps) { t.life = 0; t.mesh.visible = false; }
+  }
+  function hitsRock(x, y, z, rad) {
+    for (const r of rocks) {
+      if (Math.abs(x - r.x) < r.hw + rad && Math.abs(y - r.y) < r.hh + rad && Math.abs(z - r.z) < r.hd + rad) return true;
+    }
+    return false;
+  }
+
+  function buildLevel() {
+    wipeDynamics();
+    const rand = mulberry32((level * 9176) ^ 0x9e3779b9);
+    half = Math.min(34, 16 + level * 2);
+    ceiling = 11 + Math.min(5, Math.floor(level / 2));
+    scene.fog.near = Math.max(12, 22 - level * 0.8);
+    scene.fog.far = Math.max(30, 52 - level * 1.4);
+
+    let n = 0;
+    for (let x = -half; x < half && n < MAX_TILES; x += 2) {
+      for (let z = -half; z < half && n < MAX_TILES; z += 2) {
+        dummy.position.set(x + 1, -0.5, z + 1);
+        dummy.scale.set(1, 1, 1);
+        dummy.rotation.set(0, 0, 0);
+        dummy.updateMatrix();
+        floorMesh.setMatrixAt(n, dummy.matrix);
+        color.setHex(((x + z) & 2) ? 0xc4a15c : 0xa07c3e);
+        floorMesh.setColorAt(n, color);
+        n++;
+      }
+    }
+    floorMesh.count = n;
+    floorMesh.instanceMatrix.needsUpdate = true;
+    if (floorMesh.instanceColor) floorMesh.instanceColor.needsUpdate = true;
+
+    const span = half * 2;
+    const thick = 2;
+    setWall(walls[0], -half - thick / 2, ceiling / 2, 0, thick, ceiling, span);
+    setWall(walls[1], half + thick / 2, ceiling / 2, 0, thick, ceiling, span);
+    setWall(walls[2], 0, ceiling / 2, -half - thick / 2, span + thick * 2, ceiling, thick);
+    setWall(walls[3], 0, ceiling / 2, half + thick / 2, span + thick * 2, ceiling, thick);
+
+    const kelpN = Math.min(MAX_KELP, 28 + level * 8);
+    for (let i = 0; i < kelpN; i++) {
+      const x = (rand() * 2 - 1) * (half - 1);
+      const z = (rand() * 2 - 1) * (half - 1);
+      const s = 0.55 + rand() * 1.5;
+      dummy.position.set(x, s, z);
+      dummy.scale.set(1, s, 1);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      kelpMesh.setMatrixAt(i, dummy.matrix);
+    }
+    kelpMesh.count = kelpN;
+    kelpMesh.instanceMatrix.needsUpdate = true;
+
+    const startZ = half - 14;
+    const rockN = 5 + level * 2;
+    let placed = 0;
+    let guard = 0;
+    while (placed < rockN && guard < 400) {
+      guard++;
+      const w = 1.4 + rand() * 1.8;
+      const h = 1.4 + rand() * 2.2;
+      const d = 1.4 + rand() * 1.8;
+      const x = (rand() * 2 - 1) * (half - 3);
+      const z = (rand() * 2 - 1) * (half - 3);
+      const y = h / 2 + rand() * Math.max(0.5, ceiling - h - 1);
+      if (Math.hypot(x, z - startZ) < 7) continue;
+      const mesh = new THREE.Mesh(geoUnit, rand() > 0.45 ? matRock : matRockDark);
+      mesh.scale.set(w, h, d);
+      mesh.position.set(x, y, z);
+      worldGroup.add(mesh);
+      rocks.push({ x, y, z, hw: w / 2, hh: h / 2, hd: d / 2 });
+      placed++;
+    }
+
+    function farSpot(minDist, margin) {
+      for (let i = 0; i < 40; i++) {
+        const x = (rand() * 2 - 1) * (half - margin);
+        const y = 2.2 + rand() * Math.max(1, ceiling - 4.4);
+        const z = (rand() * 2 - 1) * (half - margin);
+        if (Math.hypot(x, z - startZ) < minDist) continue;
+        if (hitsRock(x, y, z, 1.2)) continue;
+        return { x, y, z };
+      }
+      return { x: 0, y: 4, z: -half + margin };
+    }
+
+    lootLeft = Math.min(12, 4 + level);
+    for (let i = 0; i < lootLeft; i++) {
+      const p = farSpot(6, 3);
+      const mesh = new THREE.Mesh(geoGold, matGold);
+      mesh.position.set(p.x, p.y, p.z);
+      worldGroup.add(mesh);
+      loots.push({ mesh, x: p.x, y: p.y, z: p.z, spin: rand() * 3 });
+    }
+
+    const mineN = Math.min(16, 2 + level);
+    for (let i = 0; i < mineN; i++) {
+      const p = farSpot(11, 3);
+      const g = new THREE.Group();
+      g.add(new THREE.Mesh(geoMine, matMine));
+      const spikes = [[0, 0.72, 0], [0, -0.72, 0], [0.72, 0, 0], [-0.72, 0, 0], [0, 0, 0.72], [0, 0, -0.72]];
+      for (const o of spikes) {
+        const s = new THREE.Mesh(geoSpike, matMine);
+        s.position.set(o[0], o[1], o[2]);
+        if (o[0]) s.rotation.z = Math.PI / 2;
+        if (o[2]) s.rotation.x = Math.PI / 2;
+        g.add(s);
+      }
+      g.position.set(p.x, p.y, p.z);
+      worldGroup.add(g);
+      mines.push({
+        mesh: g, x: p.x, y: p.y, z: p.z,
+        vx: (rand() - 0.5) * 2, vz: (rand() - 0.5) * 2,
+      });
+    }
+
+    const ventN = Math.min(7, 3 + Math.floor(level / 2));
+    for (let i = 0; i < ventN; i++) {
+      const p = farSpot(5, 3);
+      const bits = [];
+      for (let b = 0; b < 5; b++) {
+        const mesh = new THREE.Mesh(geoBit, matBubble);
+        const base = 1 + b * ((ceiling - 2) / 5);
+        mesh.position.set(p.x, base, p.z);
+        worldGroup.add(mesh);
+        bits.push({ mesh, base, phase: rand() * 6 });
+      }
+      vents.push({ x: p.x, z: p.z, bits });
+    }
+
+    for (let i = 0; i < 6; i++) {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(geoFishBody, matFish);
+      const tail = new THREE.Mesh(geoFishTail, matFish);
+      tail.position.z = -0.42;
+      g.add(body); g.add(tail);
+      worldGroup.add(g);
+      fishes.push({
+        mesh: g,
+        cx: (rand() * 2 - 1) * (half - 4),
+        cz: (rand() * 2 - 1) * (half - 4),
+        y: 2 + rand() * Math.max(1, ceiling - 4),
+        r: 2 + rand() * 3.2,
+        speed: 0.35 + rand() * 0.55,
+        phase: rand() * Math.PI * 2,
+      });
+    }
+
+    const ex = (rand() * 6 - 3);
+    const ez = -half + 5;
+    const g = new THREE.Group();
+    for (let i = 0; i < 7; i++) {
+      const m = new THREE.Mesh(geoGold, matExit);
+      m.position.set((i % 2) * 0.35 - 0.15, 1.1 + i * 0.75, 0);
+      g.add(m);
+    }
+    const cap = new THREE.Mesh(geoCap, matExit);
+    cap.position.y = 6.4;
+    g.add(cap);
+    g.position.set(ex, 0, ez);
+    g.visible = false;
+    worldGroup.add(g);
+    exit = { x: ex, z: ez, mesh: g };
+
+    pos.x = 0;
+    pos.y = 4.2;
+    pos.z = startZ;
+    yaw = 0;
+    speed = 0;
+    depthVel = 0;
+    sub.visible = true;
+  }
+
+  function destroyMine(index) {
+    const mine = mines[index];
+    worldGroup.remove(mine.mesh);
+    mines.splice(index, 1);
+  }
+  function hurt() {
+    if (invuln > 0 || dead) return;
+    hull -= 1;
+    invuln = 1.25;
+    shake = 0.7;
+    beep(90, 0.22, "sawtooth", 0.07);
+    rumble(160, 0.8);
+    burst(pos.x, pos.y, pos.z, 0xff4455, 8);
+    if (hull <= 0) dead = true;
+    else toast("HULL HIT");
+  }
+  function fireTorpedo() {
+    const t = torps.find((item) => item.life <= 0);
+    if (!t) return false;
+    const fx = -Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+    t.x = pos.x + fx * 1.9;
+    t.y = pos.y;
+    t.z = pos.z + fz * 1.9;
+    t.dx = fx;
+    t.dz = fz;
+    t.life = 1.2;
+    t.mesh.visible = true;
+    t.mesh.position.set(t.x, t.y, t.z);
+    t.mesh.lookAt(t.x + fx, t.y, t.z + fz);
+    return true;
+  }
+  function openExit() {
+    if (!exit || exitOn) return;
+    exitOn = true;
+    exit.mesh.visible = true;
+    toast("BEACON LIT — GET OUT");
+    beep(523, 0.1, "square", 0.05);
+    beep(659, 0.1, "square", 0.05, 0.09);
+    beep(784, 0.16, "square", 0.05, 0.18);
+  }
+  function nextLevel() {
+    level += 1;
+    addScore(400 + level * 40);
+    oxygen = 100;
+    hull = Math.min(3, hull + 1);
+    invuln = 1.4;
+    toast("TRENCH " + level);
+    beep(392, 0.1, "square", 0.05);
+    beep(523, 0.1, "square", 0.05, 0.1);
+    beep(659, 0.16, "square", 0.05, 0.2);
+    buildLevel();
+  }
+  function pushOut(r) {
+    const rad = 0.72;
+    const dx = pos.x - r.x;
+    const dy = pos.y - r.y;
+    const dz = pos.z - r.z;
+    const ox = r.hw + rad - Math.abs(dx);
+    const oy = r.hh + rad - Math.abs(dy);
+    const oz = r.hd + rad - Math.abs(dz);
+    if (ox <= 0 || oy <= 0 || oz <= 0) return;
+    if (ox < oy && ox < oz) pos.x += Math.sign(dx || 1) * ox;
+    else if (oy < oz) pos.y += Math.sign(dy || 1) * oy;
+    else pos.z += Math.sign(dz || 1) * oz;
+  }
+  function clampPos() {
+    const rad = 0.7;
+    pos.x = Math.max(-half + rad, Math.min(half - rad, pos.x));
+    pos.z = Math.max(-half + rad, Math.min(half - rad, pos.z));
+    pos.y = Math.max(1.05, Math.min(ceiling - 1.05, pos.y));
+  }
+
+  function step(dt, input) {
+    if (dead) return;
+    steerNow = input.steer;
+    const maxF = 9;
+    const target = input.throttle >= 0 ? input.throttle * maxF : input.throttle * 4.5;
+    speed += (target - speed) * (1 - Math.exp(-3.5 * dt));
+    const speedFactor = Math.min(1, Math.max(0.45, Math.abs(speed) / maxF));
+    const reverse = speed >= 0 ? 1 : -1;
+    yaw += input.steer * 2.5 * speedFactor * reverse * dt;
+    const fx = -Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+    pos.x += fx * speed * dt;
+    pos.z += fz * speed * dt;
+    const rise = (input.up ? 1 : 0) - (input.down ? 1 : 0);
+    depthVel += (rise * 7 - depthVel) * (1 - Math.exp(-6 * dt));
+    pos.y += depthVel * dt;
+    clampPos();
+    pushOutLoop();
+    clampPos();
+
+    cool -= dt;
+    if (input.fire && cool <= 0) {
+      if (fireTorpedo()) {
+        cool = 0.32;
+        beep(640, 0.05, "square", 0.035);
+      }
+    }
+
+    const homing = 1.5 + level * 0.18;
+    const maxS = 2.3 + level * 0.28;
+    for (let i = mines.length - 1; i >= 0; i--) {
+      const mine = mines[i];
+      const dx = pos.x - mine.x;
+      const dy = pos.y - mine.y;
+      const dz = pos.z - mine.z;
+      const dist = Math.hypot(dx, dz) || 1;
+      mine.vx += (dx / dist) * homing * dt;
+      mine.vz += (dz / dist) * homing * dt;
+      const sp = Math.hypot(mine.vx, mine.vz);
+      if (sp > maxS) { mine.vx = mine.vx / sp * maxS; mine.vz = mine.vz / sp * maxS; }
+      mine.x += mine.vx * dt;
+      mine.z += mine.vz * dt;
+      mine.y += dy * dt * 0.45;
+      if (mine.x < -half + 1.2 || mine.x > half - 1.2) mine.vx *= -1;
+      if (mine.z < -half + 1.2 || mine.z > half - 1.2) mine.vz *= -1;
+      mine.x = Math.max(-half + 1.2, Math.min(half - 1.2, mine.x));
+      mine.z = Math.max(-half + 1.2, Math.min(half - 1.2, mine.z));
+      mine.y = Math.max(1.3, Math.min(ceiling - 1.3, mine.y));
+      mine.mesh.position.set(mine.x, mine.y, mine.z);
+      mine.mesh.rotation.y += dt * 2.2;
+      if (dx * dx + dy * dy + dz * dz < 1.65 * 1.65) {
+        destroyMine(i);
+        hurt();
+      }
+    }
+
+    for (const t of torps) {
+      if (t.life <= 0) continue;
+      t.life -= dt;
+      t.x += t.dx * 26 * dt;
+      t.z += t.dz * 26 * dt;
+      let spent = t.life <= 0 || Math.abs(t.x) > half || Math.abs(t.z) > half || hitsRock(t.x, t.y, t.z, 0.2);
+      if (!spent) {
+        for (let i = mines.length - 1; i >= 0; i--) {
+          const m = mines[i];
+          const dx = t.x - m.x;
+          const dy = t.y - m.y;
+          const dz = t.z - m.z;
+          if (dx * dx + dy * dy + dz * dz < 1.55 * 1.55) {
+            burst(m.x, m.y, m.z, 0xff4455, 12);
+            destroyMine(i);
+            addScore(40 + level * 10);
+            beep(196, 0.08, "square", 0.05);
+            spent = true;
+            break;
+          }
+        }
+      }
+      if (spent) {
+        if (t.life > 0) burst(t.x, t.y, t.z, 0xd8ffe4, 4);
+        t.life = 0;
+        t.mesh.visible = false;
+      } else {
+        t.mesh.position.set(t.x, t.y, t.z);
+      }
+    }
+
+    for (let i = loots.length - 1; i >= 0; i--) {
+      const loot = loots[i];
+      loot.mesh.rotation.y += dt * 2;
+      loot.mesh.position.y = loot.y + Math.sin(time * 2 + loot.spin) * 0.2;
+      const dx = pos.x - loot.x;
+      const dy = pos.y - loot.mesh.position.y;
+      const dz = pos.z - loot.z;
+      if (dx * dx + dy * dy + dz * dz < 1.35 * 1.35) {
+        worldGroup.remove(loot.mesh);
+        loots.splice(i, 1);
+        lootLeft -= 1;
+        addScore(100);
+        beep(880, 0.07, "square", 0.05);
+        burst(loot.x, loot.y, loot.z, 0xffd24a, 8);
+        if (lootLeft <= 0) openExit();
+      }
+    }
+
+    let inVent = false;
+    for (const v of vents) {
+      const dx = pos.x - v.x;
+      const dz = pos.z - v.z;
+      if (dx * dx + dz * dz < 2.5 * 2.5) inVent = true;
+    }
+    oxygen -= (5.5 + level * 0.7) * dt;
+    if (inVent) oxygen += 26 * dt;
+    if (oxygen > 100) oxygen = 100;
+    if (oxygen < 0) oxygen = 0;
+    if (oxygen <= 0 && !inVent) {
+      o2hurtT -= dt;
+      if (o2hurtT <= 0) { hurt(); o2hurtT = 1.35; toast("OUT OF AIR"); }
+    } else o2hurtT = 1.35;
+    if (oxygen > 0 && oxygen < 28) {
+      warnT -= dt;
+      if (warnT <= 0) { warnT = 0.75; beep(700, 0.04, "square", 0.025); }
+    }
+
+    if (exitOn && exit) {
+      const dx = pos.x - exit.x;
+      const dz = pos.z - exit.z;
+      if (dx * dx + dz * dz < 2.3 * 2.3) { nextLevel(); return; }
+    }
+
+    for (const s of sparks) {
+      if (s.life <= 0) continue;
+      s.life -= dt;
+      s.vy -= 10 * dt;
+      s.mesh.position.x += s.vx * dt;
+      s.mesh.position.y += s.vy * dt;
+      s.mesh.position.z += s.vz * dt;
+      if (s.life <= 0) s.mesh.visible = false;
+    }
+
+    if (!muted) {
+      tuneT -= dt;
+      if (tuneT <= 0) {
+        tuneT = 0.32;
+        const note = TUNE[tuneI % TUNE.length];
+        tuneI += 1;
+        if (note) beep(note, 0.12, "square", 0.018);
+      }
+    }
+    if (bannerT > 0) bannerT -= dt;
+  }
+  function pushOutLoop() {
+    for (let pass = 0; pass < 2; pass++) {
+      for (const r of rocks) pushOut(r);
+    }
+  }
+
+  function objective() {
+    if (bannerT > 0) return banner;
+    if (lootLeft > 0) return "GOLD LEFT " + lootLeft;
+    return "REACH THE BEACON";
+  }
+  function syncHud() {
+    scoreEl.textContent = String(score);
+    bestEl.textContent = String(best);
+    hullEl.textContent = "HULL " + Math.max(0, hull) + "/3";
+    levelEl.textContent = "TRENCH " + level;
+    bannerEl.textContent = state === "play" ? objective() : banner;
+    o2fill.style.width = Math.max(0, Math.min(100, oxygen)) + "%";
+    o2fill.style.background = oxygen < 28 ? "#ff4455" : "#39ff14";
+  }
+
+  const _cam = new THREE.Vector3();
+  const _look = new THREE.Vector3();
+  function renderWorld(frameDt) {
+    time += frameDt;
+    for (const f of fishes) {
+      const a = time * f.speed + f.phase;
+      f.mesh.position.set(
+        f.cx + Math.cos(a) * f.r,
+        f.y + Math.sin(a * 2) * 0.35,
+        f.cz + Math.sin(a) * f.r,
+      );
+      f.mesh.rotation.y = -a + Math.PI / 2;
+    }
+    for (const v of vents) {
+      for (const b of v.bits) {
+        const span = Math.max(4, ceiling - 1);
+        b.mesh.position.y = ((time * 1.4 + b.base + b.phase) % span);
+      }
+    }
+    if (exit && exit.mesh.visible) exit.mesh.rotation.y += frameDt * 1.4;
+    prop.rotation.z += frameDt * (6 + Math.abs(speed) * 2.4);
+    sub.position.set(pos.x, pos.y + Math.sin(time * 2.2) * 0.06, pos.z);
+    sub.rotation.y = yaw + Math.PI;
+    sub.rotation.z = -steerNow * 0.35;
+    sub.rotation.x = THREE.MathUtils.clamp(-depthVel * 0.045, -0.35, 0.35);
+    if (state === "play" && invuln > 0) {
+      invuln -= frameDt;
+      sub.visible = dead ? true : Math.floor(time * 14) % 2 === 0;
+      if (invuln <= 0) sub.visible = true;
+    }
+    const dist = 8.6;
+    _cam.set(pos.x + Math.sin(yaw) * dist, pos.y + 3.15, pos.z + Math.cos(yaw) * dist);
+    const camPad = 1.4;
+    _cam.x = Math.max(-half + camPad, Math.min(half - camPad, _cam.x));
+    _cam.z = Math.max(-half + camPad, Math.min(half - camPad, _cam.z));
+    _cam.y = Math.max(1.4, Math.min(ceiling - 1.2, _cam.y));
+    _look.set(pos.x - Math.sin(yaw) * 2.2, pos.y + 0.45, pos.z - Math.cos(yaw) * 2.2);
+    if (shake > 0) {
+      _cam.x += (Math.random() - 0.5) * shake;
+      _cam.y += (Math.random() - 0.5) * shake;
+      shake = Math.max(0, shake - frameDt * 3.2);
+    }
+    const blend = 1 - Math.exp(-5 * frameDt);
+    camera.position.lerp(_cam, blend);
+    camera.lookAt(_look);
+    renderer.render(scene, camera);
+    drawMap();
+    syncHud();
+  }
+
+  function drawMap() {
+    const w = map.width;
+    const h = map.height;
+    mapCtx.fillStyle = "#041018";
+    mapCtx.fillRect(0, 0, w, h);
+    mapCtx.strokeStyle = "#39ff14";
+    mapCtx.lineWidth = 2;
+    mapCtx.strokeRect(1, 1, w - 2, h - 2);
+    const scale = (w * 0.42) / half;
+    const cx = w / 2;
+    const cy = h / 2;
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    function plot(x, z, fill, rad) {
+      const dx = x - pos.x;
+      const dz = z - pos.z;
+      const right = dx * c + dz * (-s);
+      const forward = dx * (-s) + dz * (-c);
+      mapCtx.fillStyle = fill;
+      mapCtx.fillRect(cx + right * scale - rad, cy - forward * scale - rad, rad * 2, rad * 2);
+    }
+    for (const r of rocks) plot(r.x, r.z, "#6d6258", 2);
+    for (const v of vents) plot(v.x, v.z, "#7ee7ff", 2);
+    for (const loot of loots) plot(loot.x, loot.z, "#ffd24a", 2.5);
+    for (const mine of mines) plot(mine.x, mine.z, "#ff3344", 2.5);
+    if (exitOn && exit) plot(exit.x, exit.z, "#fff1a8", 3.5);
+    mapCtx.fillStyle = "#39ff14";
+    mapCtx.beginPath();
+    mapCtx.moveTo(cx, cy - 6);
+    mapCtx.lineTo(cx - 4, cy + 5);
+    mapCtx.lineTo(cx + 4, cy + 5);
+    mapCtx.fill();
+  }
+
+  function showOverlay(title, body, button) {
+    overlay.querySelector("h1").textContent = title;
+    ovBody.textContent = body;
+    ovBtn.hidden = false;
+    ovBtn.textContent = button;
+    overlay.hidden = false;
+    $("hud").hidden = true;
+    map.hidden = true;
+  }
+  function hideOverlay() {
+    overlay.hidden = true;
+    $("hud").hidden = false;
+    map.hidden = false;
+  }
+
+  function endGame() {
+    state = "over";
+    if (score > best) { best = score; persist(); }
+    showOverlay(
+      "TRENCH LOST",
+      "Hull breached.\nScore " + score + "\nBest " + best,
+      "RETRY",
+    );
+    beep(110, 0.25, "sawtooth", 0.06);
+    beep(82, 0.35, "sawtooth", 0.05, 0.18);
+  }
+
+  let prevStart = false;
+  let prevM = false;
+  function onStartEdge() {
+    unlock();
+    if (state === "menu") { state = "play"; hideOverlay(); toast("COLLECT THE GOLD"); return; }
+    if (state === "over") { dead = false; level = 1; score = 0; hull = 3; oxygen = 100; buildLevel(); state = "play"; hideOverlay(); toast("COLLECT THE GOLD"); return; }
+    if (state === "play") { state = "pause"; showOverlay("PAUSED", "The trench holds.\nResume when ready.", "RESUME"); return; }
+    if (state === "pause") { state = "play"; hideOverlay(); }
+  }
+  ovBtn.addEventListener("click", () => { unlock(); onStartEdge(); });
+
+  function resize() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const aspect = w / Math.max(1, h);
+    const ph = Math.max(150, Math.floor(h / 2));
+    const pw = Math.max(200, Math.floor(ph * aspect));
+    renderer.setPixelRatio(1);
+    renderer.setSize(pw, ph, false);
+    renderer.domElement.style.width = w + "px";
+    renderer.domElement.style.height = h + "px";
+    camera.aspect = aspect;
+    camera.updateProjectionMatrix();
+    layoutChrome();
+  }
+  window.addEventListener("resize", resize);
+
+  muteBtn.textContent = muted ? "SOUND OFF" : "SOUND ON";
+  bestEl.textContent = String(best);
+  buildLevel();
+  resize();
+  window.__ready = true;
+
+  let last = performance.now();
+  let acc = 0;
+  const STEP = 1 / 60;
+  function frame(now) {
+    requestAnimationFrame(frame);
+    let frameDt = (now - last) / 1000;
+    last = now;
+    if (frameDt > 0.1) frameDt = 0.1;
+    const input = readInput();
+    if (input.start && !prevStart) onStartEdge();
+    prevStart = input.start;
+    const mDown = !qaOverride && held.has("KeyM");
+    if (mDown && !prevM) toggleMute();
+    prevM = mDown;
+    if (state === "play") {
+      acc += frameDt;
+      let guard = 0;
+      while (acc >= STEP && guard < 5) {
+        step(STEP, input);
+        acc -= STEP;
+        guard++;
+      }
+      if (dead) endGame();
+    } else acc = 0;
+    renderWorld(frameDt);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
