@@ -11,6 +11,7 @@ A collection of retro-style browser games created with Grok.
 - **8-Bit Voxel Hopper**: 3D pixel hopper. Leap across floating platforms, collect cyan crystals, hit orange boost pads for mega jumps. Supports keyboard and game controllers. 3 lives.
 - **8-Bit Voxel Rally**: 3D pixel racer on a dusk circuit. 3 laps, boost pads, drift, rivals. Supports keyboard, game controllers, and touch.
 - **8-Bit Voxel Guardian**: 3D pixel wave defender. Protect the central cyan crystal from invading red voxels. Collect energy orbs, survive waves. Supports keyboard, mouse, and game controllers.
+- **8-Bit Voxel Tunnel**: 3D pixel tunnel runner. Steer through an endless voxel tunnel, collect cyan cubes, dodge red barriers, boost for speed. Supports keyboard and game controllers. Press R / Start to retry.
 
 ## Play
 
