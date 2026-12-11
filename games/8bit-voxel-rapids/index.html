@@ -1,0 +1,1141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>8-Bit Voxel Rapids</title>
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: #070b10;
+    color: #d7fff4;
+    font-family: "Courier New", ui-monospace, monospace;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+  }
+  canvas {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    background: #0c1824;
+  }
+  #scan {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background: repeating-linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0.14) 0 1px,
+      transparent 1px 4px
+    );
+    mix-blend-mode: multiply;
+  }
+  #hurt {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background: #ff2a2a;
+    opacity: 0;
+  }
+  #hud {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    display: none;
+    padding: 10px 12px 0;
+    pointer-events: none;
+    text-shadow: 2px 2px 0 #000;
+  }
+  body.playing #hud { display: block; }
+  #hud .row {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 14px;
+    letter-spacing: 0.04em;
+  }
+  #hud .sub { margin-top: 4px; color: #7af0ff; font-size: 13px; }
+  #pauseBtn {
+    pointer-events: auto;
+    background: #0e1a24;
+    color: #d7fff4;
+    border: 3px solid #7af0ff;
+    font: inherit;
+    font-weight: bold;
+    padding: 6px 10px;
+    min-height: 44px;
+  }
+  #toast {
+    position: fixed;
+    top: 72px;
+    left: 0;
+    right: 0;
+    text-align: center;
+    font-size: 22px;
+    font-weight: bold;
+    letter-spacing: 0.08em;
+    text-shadow: 3px 3px 0 #000;
+    pointer-events: none;
+    color: #f2d15a;
+  }
+  #overlay {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(4, 8, 12, 0.45);
+  }
+  #overlay.hide { display: none; }
+  #panel {
+    width: min(440px, 100%);
+    background: #0e1a24;
+    border: 4px solid #7af0ff;
+    box-shadow: 8px 8px 0 #000;
+    padding: 18px 18px 16px;
+    text-align: center;
+  }
+  h1 {
+    margin: 0 0 6px;
+    font-size: 28px;
+    line-height: 1.15;
+    color: #f2d15a;
+    text-shadow: 3px 3px 0 #000;
+  }
+  .tag { margin: 0 0 10px; color: #7af0ff; font-size: 13px; }
+  .help {
+    margin: 0 0 12px;
+    color: #d7fff4;
+    font-size: 13px;
+    line-height: 1.45;
+    text-align: left;
+  }
+  .help b { color: #f2d15a; }
+  #results { display: none; margin: 0 0 12px; font-size: 14px; line-height: 1.5; }
+  #overlay.finish #results { display: block; }
+  #overlay.finish .help, #overlay.pause .help, #overlay.finish .tag { display: none; }
+  #best { margin: 8px 0 0; color: #9ad7c8; font-size: 12px; }
+  button.primary {
+    background: #e23d3d;
+    color: #140806;
+    border: 0;
+    font: inherit;
+    font-weight: bold;
+    font-size: 18px;
+    padding: 12px 28px;
+    min-height: 48px;
+    min-width: 140px;
+    box-shadow: 4px 4px 0 #000;
+  }
+  button.primary:hover { background: #ff5a4a; }
+  #touch {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: none;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
+    pointer-events: none;
+  }
+  body.playing #touch { display: flex; }
+  @media (pointer: fine) and (min-width: 801px) {
+    body.playing #touch { display: none; }
+  }
+  #touch .cluster { display: flex; gap: 8px; pointer-events: auto; }
+  #touch button {
+    min-width: 76px;
+    min-height: 56px;
+    background: rgba(14, 26, 36, 0.88);
+    color: #d7fff4;
+    border: 3px solid #7af0ff;
+    font: inherit;
+    font-weight: bold;
+    font-size: 13px;
+  }
+  #touch button.hot { background: #e23d3d; color: #140806; border-color: #f2d15a; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="scan"></div>
+<div id="hurt"></div>
+<div id="hud">
+  <div class="row">
+    <span id="timeEl">0:00.00</span>
+    <span id="zoneEl">CALM</span>
+    <button id="pauseBtn" type="button">PAUSE</button>
+  </div>
+  <div class="row sub">
+    <span id="distEl">0m</span>
+    <span id="hullEl">HULL 3/3</span>
+    <span id="gemEl">GEMS 0</span>
+    <span id="boostEl">BOOST 3</span>
+  </div>
+</div>
+<div id="toast"></div>
+<div id="overlay">
+  <div id="panel">
+    <h1 id="title">8-BIT VOXEL RAPIDS</h1>
+    <p class="tag">Moonlit 3D kayak run · pixel voxels</p>
+    <div id="results"></div>
+    <p class="help">
+      Paddle to the dock. Thread the cyan gates. Dodge rocks and logs. Don't beach the hull.<br><br>
+      <b>W</b> paddle &nbsp; <b>S</b> brake &nbsp; <b>A</b> left &nbsp; <b>D</b> right<br>
+      <b>Space</b> boost &nbsp; <b>Esc</b> pause &nbsp; <b>R</b> retry<br><br>
+      Gamepad: stick / d-pad steer, RT or up paddle, LT brake, A boost, Start pause.
+    </p>
+    <button id="startBtn" class="primary" type="button">Start</button>
+    <p id="best"></p>
+  </div>
+</div>
+<div id="touch">
+  <div class="cluster">
+    <button id="tL" type="button">LEFT</button>
+    <button id="tR" type="button">RIGHT</button>
+  </div>
+  <div class="cluster">
+    <button id="tS" type="button">BRAKE</button>
+    <button id="tP" type="button">PADDLE</button>
+    <button id="tB" type="button" class="hot">BOOST</button>
+  </div>
+</div>
+<script>
+(() => {
+  const COURSE = 1200;
+  const HALF = 3.15;
+  const BEST_KEY = "groks-games-voxel-rapids-best";
+  const STEP = 1 / 60;
+
+  const COL = {
+    water: [0.12, 0.55, 0.58],
+    water2: [0.08, 0.40, 0.48],
+    foam: [0.78, 0.96, 0.92],
+    bank: [0.13, 0.20, 0.13],
+    moss: [0.18, 0.34, 0.16],
+    trunk: [0.38, 0.24, 0.13],
+    leaf: [0.10, 0.36, 0.20],
+    leaf2: [0.16, 0.46, 0.26],
+    rock: [0.45, 0.42, 0.38],
+    rockDk: [0.28, 0.26, 0.24],
+    kayak: [0.89, 0.24, 0.18],
+    gold: [0.98, 0.84, 0.25],
+    skin: [0.93, 0.67, 0.45],
+    gate: [0.42, 0.96, 0.95],
+    gateMiss: [0.85, 0.32, 0.28],
+    pad: [1.0, 0.46, 0.14],
+    log: [0.48, 0.30, 0.14],
+    whirl: [0.02, 0.10, 0.16],
+    sand: [0.86, 0.78, 0.55],
+    dock: [0.55, 0.40, 0.28],
+    lamp: [0.95, 0.92, 0.7],
+  };
+
+  const canvas = document.getElementById("c");
+  const overlay = document.getElementById("overlay");
+  const titleEl = document.getElementById("title");
+  const resultsEl = document.getElementById("results");
+  const startBtn = document.getElementById("startBtn");
+  const bestEl = document.getElementById("best");
+  const toastEl = document.getElementById("toast");
+  const hurtEl = document.getElementById("hurt");
+  const timeEl = document.getElementById("timeEl");
+  const distEl = document.getElementById("distEl");
+  const hullEl = document.getElementById("hullEl");
+  const gemEl = document.getElementById("gemEl");
+  const boostEl = document.getElementById("boostEl");
+  const zoneEl = document.getElementById("zoneEl");
+
+  const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, depth: true });
+  if (!gl) {
+    titleEl.textContent = "WEBGL2 REQUIRED";
+    startBtn.disabled = true;
+    return;
+  }
+
+  const held = new Set();
+  const touch = { l: false, r: false, p: false, s: false, b: false };
+  let steerOverride = null;
+  let boostLock = false;
+  let prevBoost = false;
+  let prevStart = false;
+  let prevRetry = false;
+  let actx = null;
+  let hum = null;
+
+  const S = {
+    phase: "menu",
+    progress: 0,
+    lateral: 0,
+    latVel: 0,
+    speed: 0,
+    yawOff: 0,
+    steer: 0,
+    hull: 3,
+    gems: 0,
+    clean: 0,
+    misses: 0,
+    gates: 0,
+    wrecks: 0,
+    time: 0,
+    anim: 0,
+    boost: 0,
+    charges: 3,
+    chargeT: 0,
+    iframes: 0,
+    shake: 0,
+    paddle: 0,
+    msg: "",
+    msgT: 0,
+  };
+
+  function h32(n) {
+    let x = Math.imul(n ^ 0x9e3779b9, 0x85ebca6b);
+    x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
+    return (x ^ (x >>> 16)) >>> 0;
+  }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function smoothstep(e0, e1, x) {
+    const t = clamp((x - e0) / (e1 - e0), 0, 1);
+    return t * t * (3 - 2 * t);
+  }
+  function fmt(t) {
+    t = Math.max(0, t);
+    const m = Math.floor(t / 60);
+    const s = Math.floor(t % 60);
+    const cs = Math.floor((t - Math.floor(t)) * 100);
+    return m + ":" + String(s).padStart(2, "0") + "." + String(cs).padStart(2, "0");
+  }
+  function riverX(z) {
+    const intro = smoothstep(100, 280, z);
+    const amp = 14 * intro * (1 + smoothstep(700, 900, z) * 0.25);
+    return Math.sin(z * 0.017) * amp + Math.sin(z * 0.041 + 1.3) * amp * 0.42;
+  }
+  function riverDX(z) {
+    const e = 0.75;
+    return (riverX(z + e) - riverX(z - e)) / (2 * e);
+  }
+  function frameAt(z) {
+    const dx = riverDX(z);
+    const len = Math.hypot(dx, 1);
+    const tx = dx / len;
+    const tz = 1 / len;
+    const yaw = Math.atan2(-tx, -tz);
+    return {
+      tx, tz, yaw,
+      rx: Math.cos(yaw),
+      rz: -Math.sin(yaw),
+      cx: riverX(z),
+    };
+  }
+  function loadBest() {
+    try {
+      const raw = localStorage.getItem(BEST_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+  function saveBest(row) {
+    try { localStorage.setItem(BEST_KEY, JSON.stringify(row)); } catch (e) {}
+  }
+  function paintBest() {
+    const b = loadBest();
+    bestEl.textContent = b ? "Best " + fmt(b.time) + "  rank " + b.rank : "No finish yet";
+  }
+
+  const ents = [];
+  (function buildCourse() {
+    for (let z = 130; z < COURSE - 70; z += 95) {
+      ents.push({ type: "gate", z, half: 0.5, resolved: false, clean: false, lat: 0 });
+      S.gates += 1;
+    }
+    for (let z = 78; z < COURSE - 45; z += 26) {
+      const h = h32(z | 0);
+      const near = ents.some((e) => e.type === "gate" && Math.abs(e.z - z) < 16);
+      const roll = h % 11;
+      const sign = (h & 1) ? 1 : -1;
+      const side = sign * (0.38 + ((h >>> 10) % 36) / 100);
+      const center = (((h >>> 12) % 30) / 100) - 0.15;
+      if (!near && roll <= 3) {
+        const lat = z > 520 && roll === 0 ? center : side;
+        ents.push({ type: "rock", z, lat, r: 0.15 + (h % 4) * 0.03 });
+      } else if (!near && roll === 4) {
+        ents.push({ type: "log", z, lat: side * 0.85, lat0: side * 0.85, r: 0.2, vl: -sign * 0.22 });
+      } else if (roll === 5 || roll === 6) {
+        ents.push({ type: "gem", z, lat: center * 0.8, alive: true });
+      } else if (!near && roll === 7) {
+        ents.push({ type: "pad", z, lat: side * 0.55, alive: true });
+      } else if (!near && roll === 8 && z > 280) {
+        ents.push({ type: "whirl", z, lat: side * 0.7 });
+      }
+    }
+  })();
+
+  function resetEnts() {
+    for (const e of ents) {
+      e.resolved = false;
+      e.clean = false;
+      if (e.type === "gem" || e.type === "pad") e.alive = true;
+      if (e.type === "log") e.lat = e.lat0;
+    }
+  }
+
+  const parts = [];
+  function burst(x, y, z, color, n, kick) {
+    for (let i = 0; i < n; i++) {
+      if (parts.length > 70) parts.shift();
+      parts.push({
+        x, y, z,
+        vx: (Math.random() - 0.5) * kick,
+        vy: Math.random() * kick * 0.8,
+        vz: (Math.random() - 0.5) * kick,
+        life: 0.35 + Math.random() * 0.35,
+        color, s: 0.1 + Math.random() * 0.14,
+      });
+    }
+  }
+
+  function popup(text) {
+    S.msg = text;
+    S.msgT = 0.85;
+  }
+
+  function unlock() {
+    try {
+      if (!actx) actx = new AudioContext();
+      if (actx.state === "suspended") actx.resume();
+      if (!hum) {
+        hum = actx.createOscillator();
+        const g = actx.createGain();
+        hum.type = "sine";
+        hum.frequency.value = 74;
+        g.gain.value = 0.012;
+        hum.connect(g);
+        g.connect(actx.destination);
+        hum.start();
+      }
+    } catch (e) {}
+  }
+  function beep(freq, dur, type, gain) {
+    if (!actx) return;
+    const o = actx.createOscillator();
+    const g = actx.createGain();
+    o.type = type;
+    o.frequency.value = freq;
+    g.gain.value = gain;
+    g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + dur);
+    o.connect(g);
+    g.connect(actx.destination);
+    o.start();
+    o.stop(actx.currentTime + dur);
+  }
+  function noise(dur, gain) {
+    if (!actx) return;
+    const n = Math.max(1, Math.floor(actx.sampleRate * dur));
+    const buf = actx.createBuffer(1, n, actx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+    const s = actx.createBufferSource();
+    const g = actx.createGain();
+    s.buffer = buf;
+    g.gain.value = gain;
+    s.connect(g);
+    g.connect(actx.destination);
+    s.start();
+  }
+
+  function zoneName(z) {
+    if (z < 400) return "CALM";
+    if (z < 800) return "BRAID";
+    return "RAPIDS";
+  }
+  function speeds() {
+    const zone = S.progress < 400 ? 0 : S.progress < 800 ? 1 : 2;
+    return [
+      [11, 17.5, 6.5, 26],
+      [13.5, 21, 7.5, 29],
+      [16, 24.5, 8.5, 32],
+    ][zone];
+  }
+
+  function hurt(label) {
+    S.hull -= 1;
+    S.iframes = 1.35;
+    S.shake = 0.6;
+    S.speed *= 0.6;
+    popup(label);
+    noise(0.18, 0.22);
+    beep(80, 0.18, "square", 0.07);
+    if (S.hull <= 0) wreck();
+  }
+  function wreck() {
+    S.wrecks += 1;
+    S.time += 4;
+    const cp = Math.floor(S.progress / 300) * 300;
+    S.progress = S.progress - cp < 10 ? Math.max(0, cp - 300) : cp;
+    S.lateral = 0;
+    S.latVel = 0;
+    S.speed = 8;
+    S.yawOff = 0;
+    S.hull = 3;
+    S.iframes = 1.8;
+    S.shake = 0.85;
+    popup("WIPED OUT +4s");
+  }
+
+  function rankOf() {
+    if (S.time < 68 && S.wrecks === 0 && S.misses === 0) return "S";
+    if (S.time < 80 && S.wrecks <= 1) return "A";
+    if (S.time < 96) return "B";
+    return "C";
+  }
+  function finish() {
+    S.phase = "finish";
+    S.speed = 0;
+    const rank = rankOf();
+    beep(523, 0.12, "square", 0.06);
+    beep(659, 0.12, "square", 0.06);
+    beep(784, 0.22, "square", 0.07);
+    const prev = loadBest();
+    const record = !prev || S.time < prev.time;
+    if (record) saveBest({ time: S.time, rank, gems: S.gems });
+    resultsEl.innerHTML =
+      "DOCK REACHED<br>TIME " + fmt(S.time) + " &nbsp; RANK " + rank +
+      "<br>GATES " + S.clean + "/" + S.gates +
+      " &nbsp; GEMS " + S.gems +
+      "<br>WRECKS " + S.wrecks + (record ? "<br>NEW BEST" : "");
+    showOverlay("finish");
+  }
+
+  function showOverlay(mode) {
+    overlay.classList.remove("hide", "pause", "finish");
+    document.body.classList.toggle("playing", mode === "hidden" || mode === "pause");
+    if (mode === "hidden") {
+      overlay.classList.add("hide");
+      return;
+    }
+    overlay.classList.add(mode === "finish" ? "finish" : mode === "pause" ? "pause" : "menu");
+    if (mode === "pause") {
+      titleEl.textContent = "PAUSED";
+      startBtn.textContent = "Resume";
+    } else if (mode === "finish") {
+      titleEl.textContent = "8-BIT VOXEL RAPIDS";
+      startBtn.textContent = "Retry";
+    } else {
+      titleEl.textContent = "8-BIT VOXEL RAPIDS";
+      startBtn.textContent = "Start";
+      resultsEl.innerHTML = "";
+    }
+    paintBest();
+  }
+
+  function begin() {
+    resetEnts();
+    parts.length = 0;
+    S.phase = "play";
+    S.progress = 0;
+    S.lateral = 0;
+    S.latVel = 0;
+    S.speed = 0;
+    S.yawOff = 0;
+    S.steer = 0;
+    S.hull = 3;
+    S.gems = 0;
+    S.clean = 0;
+    S.misses = 0;
+    S.wrecks = 0;
+    S.time = 0;
+    S.boost = 0;
+    S.charges = 3;
+    S.chargeT = 0;
+    S.iframes = 0;
+    S.shake = 0;
+    S.paddle = 0;
+    S.msgT = 0;
+    boostLock = true;
+    showOverlay("hidden");
+    popup("PADDLE");
+  }
+
+  function readPad() {
+    const out = { steer: 0, paddle: false, brake: false, boost: false, start: false, retry: false };
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const p of pads) {
+      if (!p) continue;
+      const ax = p.axes[0] || 0;
+      const ay = p.axes[1] || 0;
+      if (ax < -0.18) out.steer += -ax;
+      if (ax > 0.18) out.steer -= ax;
+      if (p.buttons[14] && p.buttons[14].pressed) out.steer += 1;
+      if (p.buttons[15] && p.buttons[15].pressed) out.steer -= 1;
+      if (ay < -0.28 || (p.buttons[12] && p.buttons[12].pressed) || (p.buttons[7] && p.buttons[7].pressed) || (p.buttons[5] && p.buttons[5].pressed)) out.paddle = true;
+      if (ay > 0.28 || (p.buttons[13] && p.buttons[13].pressed) || (p.buttons[6] && p.buttons[6].pressed) || (p.buttons[4] && p.buttons[4].pressed)) out.brake = true;
+      if (p.buttons[0] && p.buttons[0].pressed) out.boost = true;
+      if (p.buttons[9] && p.buttons[9].pressed) out.start = true;
+      if (p.buttons[1] && p.buttons[1].pressed) out.retry = true;
+    }
+    out.steer = clamp(out.steer, -1, 1);
+    return out;
+  }
+
+  function boostHeld(pad) {
+    return held.has("Space") || touch.b || pad.boost;
+  }
+
+  function step(dt) {
+    S.anim += dt;
+    if (S.msgT > 0) S.msgT -= dt;
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const p = parts[i];
+      p.life -= dt;
+      if (p.life <= 0) { parts.splice(i, 1); continue; }
+      p.vy -= 12 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      if (p.y < 0.2) { p.y = 0.2; p.vy *= -0.3; }
+    }
+    const pad = readPad();
+    if (pad.start && !prevStart) {
+      if (S.phase === "menu" || S.phase === "finish") begin();
+      else if (S.phase === "play") { S.phase = "pause"; showOverlay("pause"); }
+      else if (S.phase === "pause") { S.phase = "play"; showOverlay("hidden"); }
+    }
+    prevStart = pad.start;
+    if (pad.retry && !prevRetry && (S.phase === "finish" || S.phase === "play")) begin();
+    prevRetry = pad.retry;
+
+    if (S.phase !== "play") return;
+
+    let steer = pad.steer;
+    if (held.has("KeyA") || held.has("ArrowLeft") || touch.l) steer += 1;
+    if (held.has("KeyD") || held.has("ArrowRight") || touch.r) steer -= 1;
+    steer = clamp(steer, -1, 1);
+    if (steerOverride != null) steer = clamp(steerOverride, -1, 1);
+    S.steer = steer;
+
+    const paddle = held.has("KeyW") || held.has("ArrowUp") || touch.p || pad.paddle;
+    const brake = held.has("KeyS") || held.has("ArrowDown") || touch.s || pad.brake;
+    const bHeld = boostHeld(pad);
+    if (boostLock) {
+      if (!bHeld) boostLock = false;
+    } else if (bHeld && !prevBoost) {
+      if (S.charges >= 1 && S.boost < 0.05) {
+        S.charges -= 1;
+        S.boost = 1.15;
+        popup("BOOST");
+        beep(520, 0.1, "square", 0.06);
+        beep(760, 0.14, "square", 0.05);
+      }
+    }
+    prevBoost = bHeld;
+    if (S.charges < 3) {
+      S.chargeT += dt;
+      if (S.chargeT >= 3.1) { S.chargeT = 0; S.charges += 1; }
+    } else S.chargeT = 0;
+    S.boost = Math.max(0, S.boost - dt);
+
+    const [cruise, fast, slow, burstSp] = speeds();
+    let target = cruise;
+    if (paddle) target = fast;
+    if (brake) target = slow;
+    if (S.boost > 0) target = burstSp;
+    S.speed += (target - S.speed) * Math.min(1, dt * 2.4);
+    if (paddle || S.boost > 0) S.paddle += dt * (S.boost > 0 ? 14 : 9);
+    else S.paddle += dt * 2;
+
+    S.yawOff += (steer * 0.62 - S.yawOff) * Math.min(1, dt * 8);
+    S.latVel -= steer * 8.2 * dt;
+    S.latVel *= Math.exp(-2.3 * dt);
+    S.lateral += S.latVel * dt;
+
+    const z0 = S.progress;
+    S.progress += S.speed * dt;
+    S.time += dt;
+    S.iframes = Math.max(0, S.iframes - dt);
+    S.shake = Math.max(0, S.shake - dt * 1.4);
+
+    if (Math.abs(S.lateral) > 1) {
+      S.lateral = Math.sign(S.lateral) * 0.96;
+      S.latVel = -Math.sign(S.lateral) * 0.6;
+      if (S.iframes <= 0) hurt("BEACHED");
+    }
+
+    for (const e of ents) {
+      if (e.type === "log") {
+        e.lat += e.vl * dt;
+        if (e.lat > 0.78 || e.lat < -0.78) e.vl *= -1;
+      }
+      const dz0 = e.z - z0;
+      const dz1 = e.z - S.progress;
+      if (e.type === "gate" && !e.resolved && dz0 >= 0 && dz1 < 0) {
+        e.resolved = true;
+        if (Math.abs(S.lateral) <= e.half) {
+          e.clean = true;
+          S.clean += 1;
+          S.time = Math.max(0, S.time - 0.35);
+          popup("CLEAN");
+          beep(880, 0.08, "square", 0.05);
+        } else {
+          S.misses += 1;
+          S.time += 1.5;
+          popup("MISS +1.5s");
+          beep(180, 0.12, "square", 0.05);
+        }
+      }
+      if (e.type === "whirl" && Math.abs(e.z - S.progress) < 6) {
+        S.latVel += (e.lat - S.lateral) * 1.7 * dt;
+      }
+      const closeZ = Math.abs(e.z - S.progress) < (e.type === "log" ? 1.5 : 1.35);
+      const dlat = Math.abs((e.lat || 0) - S.lateral);
+      if (e.type === "rock" && closeZ && dlat < e.r + 0.16 && S.iframes <= 0) hurt("ROCK");
+      if (e.type === "log" && closeZ && dlat < e.r + 0.14 && S.iframes <= 0) hurt("LOG");
+      if (e.type === "gem" && e.alive && closeZ && dlat < 0.24) {
+        e.alive = false;
+        S.gems += 1;
+        popup("GEM");
+        beep(990, 0.07, "square", 0.05);
+        const f = frameAt(e.z);
+        burst(f.cx + f.rx * e.lat * HALF, 0.8, e.z + f.rz * e.lat * HALF, COL.gold, 8, 4);
+      }
+      if (e.type === "pad" && e.alive && closeZ && dlat < 0.3) {
+        e.alive = false;
+        S.boost = Math.max(S.boost, 1.2);
+        popup("BOOST PAD");
+        beep(440, 0.08, "square", 0.05);
+        beep(660, 0.1, "square", 0.05);
+      }
+    }
+
+    if (paddle && Math.random() < dt * 14) {
+      const f = frameAt(S.progress);
+      const px = f.cx + f.rx * S.lateral * HALF;
+      const pz = S.progress + f.rz * S.lateral * HALF;
+      burst(px - f.tx * 0.8, 0.3, pz - f.tz * 0.8, COL.foam, 1, 2.2);
+    }
+
+    if (S.progress >= COURSE) finish();
+  }
+
+  const vs = `#version 300 es
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNrm;
+layout(location=2) in vec3 iPos;
+layout(location=3) in vec3 iScale;
+layout(location=4) in vec3 iColor;
+layout(location=5) in vec3 iRot;
+uniform mat4 uVP;
+uniform vec3 uCam;
+out vec3 vColor;
+out float vFog;
+void main() {
+  vec3 p = aPos * iScale;
+  float sr = sin(iRot.z), cr = cos(iRot.z);
+  vec3 r = vec3(cr * p.x - sr * p.y, sr * p.x + cr * p.y, p.z);
+  float sy = sin(iRot.x), cy = cos(iRot.x);
+  vec3 w = vec3(cy * r.x - sy * r.z, r.y, -sy * r.x - cy * r.z);
+  vec3 wp = w + iPos;
+  gl_Position = uVP * vec4(wp, 1.0);
+  vec3 n0 = vec3(cr * aNrm.x - sr * aNrm.y, sr * aNrm.x + cr * aNrm.y, aNrm.z);
+  vec3 wn = normalize(vec3(cy * n0.x - sy * n0.z, n0.y, -sy * n0.x - cy * n0.z));
+  float ndl = max(dot(wn, normalize(vec3(0.32, 0.88, 0.28))), 0.0);
+  float q = floor(ndl * 3.0 + 0.2) / 3.0;
+  float shade = 0.36 + 0.64 * q;
+  if (wn.y > 0.65) shade = min(1.0, shade + 0.06);
+  vColor = iColor * shade;
+  float dist = length(wp - uCam);
+  vFog = clamp((dist - 14.0) / 78.0, 0.0, 1.0);
+}`;
+  const fs = `#version 300 es
+precision mediump float;
+in vec3 vColor;
+in float vFog;
+uniform vec3 uFog;
+out vec4 o;
+void main() { o = vec4(mix(vColor, uFog, vFog), 1.0); }`;
+
+  function compile(type, src) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+    return sh;
+  }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, vs));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  const uVP = gl.getUniformLocation(prog, "uVP");
+  const uCam = gl.getUniformLocation(prog, "uCam");
+  const uFog = gl.getUniformLocation(prog, "uFog");
+
+  function cubeGeo() {
+    const faces = [
+      [[-.5,-.5,.5],[.5,-.5,.5],[.5,.5,.5],[-.5,.5,.5],[0,0,1]],
+      [[.5,-.5,-.5],[-.5,-.5,-.5],[-.5,.5,-.5],[.5,.5,-.5],[0,0,-1]],
+      [[.5,-.5,.5],[.5,-.5,-.5],[.5,.5,-.5],[.5,.5,.5],[1,0,0]],
+      [[-.5,-.5,-.5],[-.5,-.5,.5],[-.5,.5,.5],[-.5,.5,-.5],[-1,0,0]],
+      [[-.5,.5,.5],[.5,.5,.5],[.5,.5,-.5],[-.5,.5,-.5],[0,1,0]],
+      [[-.5,-.5,-.5],[.5,-.5,-.5],[.5,-.5,.5],[-.5,-.5,.5],[0,-1,0]],
+    ];
+    const data = [];
+    for (const f of faces) {
+      const n = f[4];
+      for (const i of [0, 1, 2, 0, 2, 3]) data.push(f[i][0], f[i][1], f[i][2], n[0], n[1], n[2]);
+    }
+    return new Float32Array(data);
+  }
+
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  const cubeBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, cubeBuf);
+  const geo = cubeGeo();
+  gl.bufferData(gl.ARRAY_BUFFER, geo, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+  const MAX = 2800;
+  const inst = new Float32Array(MAX * 12);
+  const instBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, inst.byteLength, gl.DYNAMIC_DRAW);
+  for (let i = 0; i < 4; i++) {
+    gl.enableVertexAttribArray(2 + i);
+    gl.vertexAttribPointer(2 + i, 3, gl.FLOAT, false, 48, i * 12);
+    gl.vertexAttribDivisor(2 + i, 1);
+  }
+  gl.bindVertexArray(null);
+
+  let count = 0;
+  function cube(x, y, z, sx, sy, sz, color, yaw, roll) {
+    if (count >= MAX) return;
+    const o = count * 12;
+    inst[o] = x; inst[o + 1] = y; inst[o + 2] = z;
+    inst[o + 3] = sx; inst[o + 4] = sy; inst[o + 5] = sz;
+    inst[o + 6] = color[0]; inst[o + 7] = color[1]; inst[o + 8] = color[2];
+    inst[o + 9] = yaw || 0; inst[o + 10] = 0; inst[o + 11] = roll || 0;
+    count++;
+  }
+  function rot(ox, oy, oz, yaw, roll) {
+    const cr = Math.cos(roll), sr = Math.sin(roll);
+    const x1 = cr * ox - sr * oy, y1 = sr * ox + cr * oy;
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    return [cy * x1 - sy * oz, y1, -sy * x1 - cy * oz];
+  }
+
+  function perspective(fov, aspect, near, far) {
+    const f = 1 / Math.tan(fov / 2);
+    const nf = 1 / (near - far);
+    return new Float32Array([
+      f / aspect, 0, 0, 0,
+      0, f, 0, 0,
+      0, 0, (far + near) * nf, -1,
+      0, 0, (2 * far * near) * nf, 0,
+    ]);
+  }
+  function lookAt(eye, target, up) {
+    let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+    let len = Math.hypot(zx, zy, zz) || 1;
+    zx /= len; zy /= len; zz /= len;
+    let xx = up[1] * zz - up[2] * zy;
+    let xy = up[2] * zx - up[0] * zz;
+    let xz = up[0] * zy - up[1] * zx;
+    len = Math.hypot(xx, xy, xz) || 1;
+    xx /= len; xy /= len; xz /= len;
+    const yx = zy * xz - zz * xy;
+    const yy = zz * xx - zx * xz;
+    const yz = zx * xy - zy * xx;
+    return new Float32Array([
+      xx, yx, zx, 0,
+      xy, yy, zy, 0,
+      xz, yz, zz, 0,
+      -(xx * eye[0] + xy * eye[1] + xz * eye[2]),
+      -(yx * eye[0] + yy * eye[1] + yz * eye[2]),
+      -(zx * eye[0] + zy * eye[1] + zz * eye[2]),
+      1,
+    ]);
+  }
+  function mul(a, b) {
+    const o = new Float32Array(16);
+    for (let c = 0; c < 4; c++) {
+      for (let r = 0; r < 4; r++) {
+        let s = 0;
+        for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
+        o[c * 4 + r] = s;
+      }
+    }
+    return o;
+  }
+
+  function kayakWorld() {
+    const f = frameAt(S.progress);
+    return {
+      f,
+      x: f.cx + f.rx * S.lateral * HALF,
+      y: 0.2 + Math.sin(S.anim * 5) * 0.035,
+      z: S.progress + f.rz * S.lateral * HALF,
+      yaw: f.yaw + S.yawOff,
+      roll: S.steer * 0.48,
+    };
+  }
+
+  function buildScene() {
+    count = 0;
+    const span0 = S.progress - 18;
+    const span1 = S.progress + 78;
+    for (let z = span0; z < span1; z += 3.1) {
+      const f = frameAt(z);
+      for (let ix = -6; ix <= 6; ix++) {
+        const off = ix * 1.72;
+        const x = f.cx + f.rx * off;
+        const zz = z + f.rz * off;
+        const bank = Math.abs(ix) >= 3;
+        if (!bank) {
+          const wob = Math.sin(z * 0.45 + S.anim * 2.2 + ix) * 0.05;
+          const col = ((ix + (z | 0)) & 3) === 0 ? COL.water2 : COL.water;
+          cube(x, wob, zz, 1.9, 0.36, 3.4, col, 0, 0);
+          if (h32((z * 3) ^ (ix * 13)) % 19 === 0) cube(x, 0.22 + wob, zz, 0.28, 0.12, 0.5, COL.foam, 0, 0);
+        } else {
+          const hh = 0.25 + (h32((ix * 17) ^ (z | 0)) % 5) * 0.12;
+          const col = (h32(ix * 9 ^ (z | 0)) & 2) ? COL.moss : COL.bank;
+          cube(x, hh * 0.4, zz, 1.9, hh, 3.4, col, 0, 0);
+          if (Math.abs(ix) >= 4 && h32((ix << 8) ^ (z | 0)) % 5 === 0) {
+            cube(x, 0.7, zz, 0.28, 0.7, 0.28, COL.trunk, 0, 0);
+            cube(x, 1.35, zz, 1.05, 0.7, 1.05, COL.leaf, 0, 0);
+            cube(x, 1.9, zz, 0.7, 0.55, 0.7, COL.leaf2, 0, 0);
+          }
+        }
+      }
+    }
+
+    for (const e of ents) {
+      if (e.z < S.progress - 12 || e.z > S.progress + 80) continue;
+      const f = frameAt(e.z);
+      const x = f.cx + f.rx * (e.lat || 0) * HALF;
+      const z = e.z + f.rz * (e.lat || 0) * HALF;
+      if (e.type === "rock") {
+        cube(x, 0.38, z, 0.85, 0.55, 0.85, COL.rock, f.yaw, 0);
+        cube(x, 0.78, z, 0.5, 0.4, 0.5, COL.rockDk, 0, 0);
+      } else if (e.type === "log") {
+        cube(x, 0.32, z, 2.3, 0.32, 0.32, COL.log, f.yaw, 0);
+      } else if (e.type === "gem" && e.alive) {
+        const bob = 0.75 + Math.sin(S.anim * 4 + e.z) * 0.12;
+        cube(x, bob, z, 0.32, 0.32, 0.32, COL.gold, S.anim * 2, 0);
+      } else if (e.type === "pad" && e.alive) {
+        cube(x, 0.2, z, 1.1, 0.12, 1.1, COL.pad, f.yaw, 0);
+      } else if (e.type === "whirl") {
+        cube(x, 0.12, z, 1.5, 0.16, 1.5, COL.whirl, S.anim, 0);
+      } else if (e.type === "gate") {
+        const col = e.resolved ? (e.clean ? COL.gold : COL.gateMiss) : COL.gate;
+        for (const side of [-1, 1]) {
+          const px = f.cx + f.rx * side * e.half * HALF;
+          const pz = e.z + f.rz * side * e.half * HALF;
+          cube(px, 1.05, pz, 0.28, 2.1, 0.28, col, 0, 0);
+        }
+        const mx = f.cx;
+        const mz = e.z;
+        cube(mx, 2.0, mz, e.half * HALF * 2, 0.22, 0.22, col, f.yaw, 0);
+      }
+    }
+
+    if (S.progress > COURSE - 100) {
+      const f = frameAt(COURSE);
+      for (let i = -3; i <= 3; i++) {
+        const x = f.cx + f.rx * i * 1.15;
+        const z = COURSE + f.rz * i * 1.15;
+        cube(x, 0.35, z, 1.2, 0.4, 2.2, (i & 1) ? COL.sand : COL.dock, f.yaw, 0);
+      }
+      const lx = f.cx + f.rx * 2.4;
+      const lz = COURSE + 1.2 + f.rz * 2.4;
+      cube(lx, 1.1, lz, 0.55, 2.2, 0.55, COL.dock, 0, 0);
+      cube(lx, 2.35, lz, 0.8, 0.4, 0.8, COL.lamp, 0, 0);
+    }
+
+    const fSky = frameAt(S.progress);
+    cube(
+      fSky.cx - fSky.rx * 12 + fSky.tx * 48,
+      9.2,
+      S.progress - fSky.rz * 12 + fSky.tz * 48,
+      2.6, 2.6, 2.6, COL.lamp, 0, 0
+    );
+
+    const k = kayakWorld();
+    const partsK = [
+      [0, 0.12, 0.1, 0.78, 0.22, 1.85, COL.kayak],
+      [0, 0.26, 0.72, 0.48, 0.16, 0.48, COL.kayak],
+      [0, 0.26, -0.62, 0.55, 0.16, 0.42, COL.kayak],
+      [0, 0.28, -0.05, 0.42, 0.1, 0.72, COL.gold],
+      [0, 0.5, -0.12, 0.3, 0.32, 0.3, COL.skin],
+      [0, 0.78, -0.12, 0.26, 0.24, 0.26, COL.kayak],
+    ];
+    const sw = Math.sin(S.paddle);
+    partsK.push([0, 0.62, 0.05, 1.25, 0.07, 0.07, COL.gold]);
+    partsK.push([0.72, 0.62 + sw * 0.22, 0.05, 0.2, 0.38, 0.08, COL.gold]);
+    partsK.push([-0.72, 0.62 - sw * 0.22, 0.05, 0.2, 0.38, 0.08, COL.gold]);
+    for (const p of partsK) {
+      const w = rot(p[0], p[1], p[2], k.yaw, k.roll);
+      cube(k.x + w[0], k.y + w[1], k.z + w[2], p[3], p[4], p[5], p[6], k.yaw, k.roll);
+    }
+    for (const p of parts) cube(p.x, p.y, p.z, p.s, p.s, p.s, p.color, 0, 0);
+    return k;
+  }
+
+  function fit() {
+    const a = window.innerWidth / Math.max(1, window.innerHeight);
+    const h = 220;
+    const w = Math.max(220, Math.min(520, Math.round(h * a)));
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+  }
+
+  function render() {
+    fit();
+    const k = buildScene();
+    const dist = 7.6 - Math.min(S.boost, 1) * 1.2;
+    const sh = S.shake;
+    const eye = [
+      k.x - k.f.tx * dist + Math.sin(S.anim * 53) * sh * 0.35,
+      k.y + 3.35 + Math.cos(S.anim * 41) * sh * 0.2,
+      k.z - k.f.tz * dist,
+    ];
+    const target = [k.x + k.f.tx * 5.4, k.y + 0.55, k.z + k.f.tz * 5.4];
+    const P = perspective(Math.PI / 3.1, canvas.width / canvas.height, 0.12, 160);
+    const V = lookAt(eye, target, [0, 1, 0]);
+    const VP = mul(P, V);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clearColor(0.047, 0.094, 0.141, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+    gl.useProgram(prog);
+    gl.uniformMatrix4fv(uVP, false, VP);
+    gl.uniform3f(uCam, eye[0], eye[1], eye[2]);
+    gl.uniform3f(uFog, 0.047, 0.094, 0.141);
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, inst.subarray(0, count * 12));
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, count);
+    gl.bindVertexArray(null);
+
+    const hudOn = S.phase === "play" || S.phase === "pause";
+    document.body.classList.toggle("playing", hudOn);
+    if (hudOn) {
+      timeEl.textContent = fmt(S.time);
+      distEl.textContent = Math.floor(Math.min(S.progress, COURSE)) + "m / " + COURSE;
+      hullEl.textContent = "HULL " + S.hull + "/3";
+      gemEl.textContent = "GEMS " + S.gems;
+      boostEl.textContent = "BOOST " + S.charges;
+      zoneEl.textContent = zoneName(S.progress);
+    }
+    toastEl.textContent = S.msgT > 0 ? S.msg : "";
+    toastEl.style.color = S.msg.indexOf("MISS") >= 0 || S.msg.indexOf("WIPED") >= 0 || S.msg === "ROCK" || S.msg === "LOG" || S.msg === "BEACHED" ? "#ff6b6b" : "#f2d15a";
+    hurtEl.style.opacity = S.iframes > 0 ? "0.28" : "0";
+  }
+
+  let acc = 0;
+  let last = performance.now();
+  function loop(now) {
+    let dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    acc += dt;
+    let guard = 0;
+    while (acc >= STEP && guard++ < 4) {
+      step(STEP);
+      acc -= STEP;
+    }
+    if (acc > STEP) acc = 0;
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  addEventListener("keydown", (e) => {
+    if (e.repeat) return;
+    held.add(e.code);
+    if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
+    unlock();
+    if (e.code === "Enter" || (e.code === "Space" && S.phase !== "play")) {
+      if (S.phase === "menu" || S.phase === "finish") begin();
+      else if (S.phase === "pause") { S.phase = "play"; showOverlay("hidden"); }
+    }
+    if (e.code === "Escape" && S.phase === "play") { S.phase = "pause"; showOverlay("pause"); }
+    else if (e.code === "Escape" && S.phase === "pause") { S.phase = "play"; showOverlay("hidden"); }
+    if (e.code === "KeyR" && (S.phase === "play" || S.phase === "finish" || S.phase === "pause")) begin();
+  });
+  addEventListener("keyup", (e) => held.delete(e.code));
+  addEventListener("blur", () => held.clear());
+  document.addEventListener("visibilitychange", () => {
+    held.clear();
+    if (document.hidden && S.phase === "play") { S.phase = "pause"; showOverlay("pause"); }
+  });
+
+  function bindHold(id, key) {
+    const el = document.getElementById(id);
+    const down = (e) => {
+      e.preventDefault();
+      el.setPointerCapture(e.pointerId);
+      touch[key] = true;
+      unlock();
+      el.classList.add("hot");
+    };
+    const up = (e) => {
+      e.preventDefault();
+      touch[key] = false;
+      if (key !== "b") el.classList.remove("hot");
+    };
+    el.addEventListener("pointerdown", down);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  }
+  bindHold("tL", "l");
+  bindHold("tR", "r");
+  bindHold("tP", "p");
+  bindHold("tS", "s");
+  bindHold("tB", "b");
+
+  startBtn.addEventListener("click", () => {
+    unlock();
+    if (S.phase === "pause") { S.phase = "play"; showOverlay("hidden"); }
+    else begin();
+  });
+  document.getElementById("pauseBtn").addEventListener("click", () => {
+    if (S.phase === "play") { S.phase = "pause"; showOverlay("pause"); }
+  });
+  canvas.addEventListener("pointerdown", () => {
+    unlock();
+    if (S.phase === "menu") begin();
+  });
+
+  paintBest();
+  showOverlay("menu");
+  requestAnimationFrame(loop);
+
+  window.__controlsTest = {
+    getYaw: () => frameAt(S.progress).yaw + S.yawOff,
+    getSpeed: () => S.speed,
+    setKeys(codes) {
+      held.clear();
+      for (const c of codes) held.add(c);
+      steerOverride = null;
+      if (S.phase !== "play") begin();
+    },
+    setSteer(v) { steerOverride = v; },
+  };
+})();
+</script>
+</body>
+</html>
