@@ -192,7 +192,7 @@
     font-size: 14px;
   }
   @media (pointer: coarse), (max-width: 800px) {
-    #touch { display: flex; }
+    #touch.on { display: flex; }
     #time { font-size: 22px; }
   }
 </style>
@@ -262,6 +262,7 @@
   const flashEl = document.getElementById('flash');
   const stickEl = document.getElementById('stick');
   const knobEl = document.getElementById('knob');
+  const touchLayer = document.getElementById('touch');
 
   const keys = new Set();
   const GAME_KEYS = new Set([
@@ -772,6 +773,9 @@
 
   function hideOverlay() { overlay.style.display = 'none'; }
   function showOverlay() { overlay.style.display = 'flex'; }
+  function syncTouch() {
+    touchLayer.classList.toggle('on', state === 'play');
+  }
 
   function resetRun() {
     player.x = 0;
@@ -827,6 +831,7 @@
       hideOverlay();
       renderer.domElement.focus();
     }
+    syncTouch();
   }
 
   function begin() {
@@ -836,6 +841,7 @@
     arm = 0.25;
     hideOverlay();
     helpEl.style.display = '';
+    syncTouch();
     renderer.domElement.focus();
   }
 
@@ -852,6 +858,7 @@
     startBtn.textContent = 'Retry';
     helpEl.style.display = 'none';
     showOverlay();
+    syncTouch();
     sndFinish();
     burst(player.x, 1.2, player.z, 0xffe14a);
   }
