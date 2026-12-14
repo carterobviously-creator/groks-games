@@ -17,6 +17,8 @@ A collection of retro-style browser games created with Grok.
 
 - **8-Bit Voxel Rapids**: 3D pixel kayak. Paddle a moonlit river, thread gates, dodge rocks and logs, grab gems. Supports keyboard, game controllers, and touch.
 
+- **8-Bit Voxel Slalom**: 3D pixel ski race. Tuck downhill, thread gates, jump ramps, grab gems. Supports keyboard, game controllers, and touch. Press R / Start to retry.
+
 ## Play
 
 Host this repo on GitHub Pages and open index.html.

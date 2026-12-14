@@ -1,0 +1,1339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>8-Bit Voxel Slalom</title>
+<style>
+  :root {
+    --bg: #070b18;
+    --snow: #e8f1ff;
+    --cyan: #39ffce;
+    --red: #ff3355;
+    --gold: #ffe14a;
+    --ink: #070b18;
+  }
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--snow);
+    font-family: "Courier New", Courier, monospace;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  canvas {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+  }
+  #hud {
+    position: absolute;
+    inset: 0 0 auto 0;
+    padding: 12px 14px 0;
+    pointer-events: none;
+    text-shadow: 2px 2px 0 #000;
+    z-index: 2;
+  }
+  #top {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    align-items: flex-start;
+  }
+  #time {
+    font-size: 28px;
+    line-height: 1;
+    color: var(--gold);
+    font-weight: 700;
+  }
+  #bestHud, #dist, #gates, #combo {
+    font-size: 14px;
+    line-height: 1.35;
+    color: var(--snow);
+  }
+  #combo { color: var(--cyan); min-height: 1.2em; font-weight: 700; }
+  #bar {
+    margin-top: 8px;
+    width: min(280px, 70vw);
+    height: 12px;
+    border: 3px solid #000;
+    background: #101628;
+    box-shadow: 3px 3px 0 #000;
+  }
+  #fill {
+    height: 100%;
+    width: 0%;
+    background: var(--cyan);
+  }
+  #hint {
+    margin-top: 6px;
+    font-size: 12px;
+    color: #b7c3de;
+    max-width: 720px;
+  }
+  #flash {
+    position: absolute;
+    top: 28%;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 32px;
+    font-weight: 700;
+    color: var(--gold);
+    text-shadow: 4px 4px 0 #000;
+    pointer-events: none;
+    z-index: 3;
+    opacity: 0;
+    white-space: nowrap;
+  }
+  #overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(7, 11, 24, 0.55);
+    z-index: 5;
+    padding: 16px;
+  }
+  #panel {
+    width: min(520px, 100%);
+    background: #101628;
+    border: 4px solid var(--cyan);
+    box-shadow: 8px 8px 0 #000;
+    padding: 22px 20px 16px;
+    text-align: center;
+  }
+  h1 {
+    margin: 0 0 8px;
+    font-size: clamp(26px, 6vw, 40px);
+    line-height: 1.05;
+    color: var(--gold);
+    text-shadow: 4px 4px 0 #000;
+  }
+  #blurb {
+    margin: 0 0 8px;
+    font-size: 15px;
+    line-height: 1.45;
+    color: var(--snow);
+    white-space: pre-line;
+  }
+  #bestLine {
+    margin: 0 0 14px;
+    color: var(--cyan);
+    font-size: 14px;
+    min-height: 1.2em;
+  }
+  button {
+    background: var(--gold);
+    color: var(--ink);
+    border: 3px solid #000;
+    box-shadow: 4px 4px 0 #000;
+    font-family: inherit;
+    font-weight: 700;
+    font-size: 18px;
+    padding: 10px 28px;
+    cursor: pointer;
+  }
+  button:hover { background: #fff1a8; }
+  button:active { transform: translate(2px, 2px); box-shadow: 2px 2px 0 #000; }
+  #help {
+    margin-top: 14px;
+    text-align: left;
+    font-size: 13px;
+    line-height: 1.45;
+    color: #c5d0ea;
+  }
+  #help b { color: var(--snow); }
+  #touch {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: none;
+    justify-content: space-between;
+    align-items: flex-end;
+    padding: 12px;
+    z-index: 4;
+    pointer-events: none;
+  }
+  #stick {
+    pointer-events: auto;
+    width: 128px;
+    height: 128px;
+    border: 4px solid var(--cyan);
+    background: rgba(16, 22, 40, 0.55);
+    box-shadow: 4px 4px 0 #000;
+    position: relative;
+    touch-action: none;
+  }
+  #knob {
+    position: absolute;
+    width: 44px;
+    height: 44px;
+    left: 42px;
+    top: 42px;
+    background: var(--gold);
+    border: 3px solid #000;
+  }
+  #actions {
+    display: flex;
+    gap: 8px;
+    pointer-events: auto;
+  }
+  #actions button {
+    min-width: 76px;
+    min-height: 64px;
+    padding: 8px 10px;
+    font-size: 14px;
+  }
+  @media (pointer: coarse), (max-width: 800px) {
+    #touch { display: flex; }
+    #time { font-size: 22px; }
+  }
+</style>
+</head>
+<body>
+<div id="hud">
+  <div id="top">
+    <div>
+      <div id="time">0:00.00</div>
+      <div id="dist">0 m</div>
+      <div id="gates">GATES 0/0</div>
+      <div id="combo"></div>
+    </div>
+    <div id="bestHud"></div>
+  </div>
+  <div id="bar" aria-hidden="true"><div id="fill"></div></div>
+  <div id="hint">A/D steer · W tuck · S brake · SPACE jump · R retry · ESC pause · M mute</div>
+</div>
+<div id="flash"></div>
+<div id="overlay">
+  <div id="panel">
+    <h1 id="title">8-BIT VOXEL SLALOM</h1>
+    <p id="blurb">Night downhill. Thread the gates, grab gems, and don't kiss the pines.</p>
+    <p id="bestLine"></p>
+    <button id="startBtn" type="button">Start</button>
+    <div id="help">
+      <div><b>Keyboard</b> — A/D or arrows steer, W tuck, S brake, Space jump</div>
+      <div><b>Controller</b> — left stick steer, RT tuck, LT brake, A jump, Start pause</div>
+      <div><b>Touch</b> — stick to steer, tuck / brake / jump buttons</div>
+      <div>Missed gate +2s · tree +1.5s · gem −0.4s · clean trick −0.5s</div>
+    </div>
+  </div>
+</div>
+<div id="touch">
+  <div id="stick" aria-label="Steer"><div id="knob"></div></div>
+  <div id="actions">
+    <button id="brakeBtn" type="button">BRAKE</button>
+    <button id="tuckBtn" type="button">TUCK</button>
+    <button id="jumpBtn" type="button">JUMP</button>
+  </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function () {
+  if (!window.THREE) {
+    document.getElementById('blurb').textContent = '3D engine failed to load. Check your connection and reload.';
+    return;
+  }
+
+  const CHUNK = 52;
+  const MAX_YAW = 1.05;
+  const BEST_KEY = 'voxel-slalom-best';
+
+  const titleEl = document.getElementById('title');
+  const blurbEl = document.getElementById('blurb');
+  const bestLine = document.getElementById('bestLine');
+  const startBtn = document.getElementById('startBtn');
+  const helpEl = document.getElementById('help');
+  const overlay = document.getElementById('overlay');
+  const timeEl = document.getElementById('time');
+  const distEl = document.getElementById('dist');
+  const gatesEl = document.getElementById('gates');
+  const comboEl = document.getElementById('combo');
+  const bestHud = document.getElementById('bestHud');
+  const fillEl = document.getElementById('fill');
+  const hintEl = document.getElementById('hint');
+  const flashEl = document.getElementById('flash');
+  const stickEl = document.getElementById('stick');
+  const knobEl = document.getElementById('knob');
+
+  const keys = new Set();
+  const GAME_KEYS = new Set([
+    'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+    'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'KeyJ', 'KeyM', 'Escape'
+  ]);
+  addEventListener('keydown', (e) => {
+    keys.add(e.code);
+    if (GAME_KEYS.has(e.code)) e.preventDefault();
+  });
+  addEventListener('keyup', (e) => keys.delete(e.code));
+  addEventListener('blur', () => keys.clear());
+  document.addEventListener('visibilitychange', () => {
+    keys.clear();
+    if (document.hidden && state === 'play') setPause(true);
+  });
+
+  let audio = null;
+  let windGain = null;
+  let musicOn = true;
+  let musicAcc = 0;
+  let musicStep = 0;
+  const MELODY = [392, 523, 659, 784, 659, 523, 440, 349, 440, 523, 659, 523];
+
+  function ensureAudio() {
+    if (audio) {
+      if (audio.state === 'suspended') audio.resume();
+      return;
+    }
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    audio = new Ctx();
+    const len = audio.sampleRate * 2;
+    const buf = audio.createBuffer(1, len, audio.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    const src = audio.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const filter = audio.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 420;
+    windGain = audio.createGain();
+    windGain.gain.value = 0;
+    src.connect(filter);
+    filter.connect(windGain);
+    windGain.connect(audio.destination);
+    src.start();
+  }
+
+  function tone(freq, dur, type, vol, slide) {
+    if (!audio) return;
+    const t = audio.currentTime;
+    const o = audio.createOscillator();
+    const g = audio.createGain();
+    o.type = type || 'square';
+    o.frequency.setValueAtTime(Math.max(40, freq), t);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(40, slide), t + dur);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g);
+    g.connect(audio.destination);
+    o.start(t);
+    o.stop(t + dur + 0.02);
+  }
+
+  function sndGate(combo) { tone(520 + combo * 40, 0.12, 'square', 0.05, 880); }
+  function sndMiss() { tone(180, 0.18, 'square', 0.06, 90); }
+  function sndCrash() { tone(90, 0.22, 'sawtooth', 0.07, 40); }
+  function sndGem() { tone(880, 0.1, 'square', 0.05, 1320); }
+  function sndJump() { tone(300, 0.08, 'square', 0.04, 520); }
+  function sndFinish() {
+    tone(523, 0.12, 'square', 0.06);
+    setTimeout(() => tone(659, 0.12, 'square', 0.06), 120);
+    setTimeout(() => tone(784, 0.22, 'square', 0.06), 240);
+  }
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x070b18);
+  scene.fog = new THREE.Fog(0x070b18, 36, 128);
+
+  const camera = new THREE.PerspectiveCamera(68, 1, 0.1, 280);
+  const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(1);
+  renderer.setClearColor(0x070b18);
+  renderer.domElement.tabIndex = 0;
+  document.body.appendChild(renderer.domElement);
+
+  scene.add(new THREE.AmbientLight(0x6d7cab, 0.55));
+  const moon = new THREE.DirectionalLight(0xc5d4ff, 0.95);
+  moon.position.set(-30, 40, 20);
+  scene.add(moon);
+  scene.add(new THREE.HemisphereLight(0x8aa4ff, 0x1a2038, 0.35));
+
+  function makeSnowTex() {
+    const c = document.createElement('canvas');
+    c.width = 16;
+    c.height = 16;
+    const g = c.getContext('2d');
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        const on = ((x >> 2) + (y >> 2)) % 2 === 0;
+        g.fillStyle = on ? '#e8f1ff' : '#c5d4ef';
+        g.fillRect(x, y, 1, 1);
+      }
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(90, 90);
+    return tex;
+  }
+  const snowTex = makeSnowTex();
+  const groundGeo = new THREE.PlaneGeometry(700, 700);
+  groundGeo.rotateX(-Math.PI / 2);
+  const ground = new THREE.Mesh(groundGeo, new THREE.MeshLambertMaterial({ map: snowTex }));
+  scene.add(ground);
+
+  const moonBox = new THREE.Mesh(
+    new THREE.BoxGeometry(6, 6, 6),
+    new THREE.MeshBasicMaterial({ color: 0xfff1b0 })
+  );
+  moonBox.position.set(18, 14, -40);
+  camera.add(moonBox);
+  scene.add(camera);
+
+  const starGeo = new THREE.BufferGeometry();
+  const starPos = new Float32Array(180 * 3);
+  for (let i = 0; i < 180; i++) {
+    starPos[i * 3] = (Math.random() - 0.5) * 80;
+    starPos[i * 3 + 1] = 18 + Math.random() * 30;
+    starPos[i * 3 + 2] = -Math.random() * 1700;
+  }
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+  scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.35 })));
+
+  const MAT = {
+    trunk: new THREE.MeshLambertMaterial({ color: 0x4a2c1a }),
+    pine: new THREE.MeshLambertMaterial({ color: 0x146b45 }),
+    pineDark: new THREE.MeshLambertMaterial({ color: 0x0c3d2c }),
+    snow: new THREE.MeshLambertMaterial({ color: 0xf4f7ff }),
+    rock: new THREE.MeshLambertMaterial({ color: 0x5d6b7c }),
+    wall: new THREE.MeshLambertMaterial({ color: 0x243049 }),
+    ice: new THREE.MeshLambertMaterial({ color: 0x7fd4ff, transparent: true, opacity: 0.55 }),
+    poleR: new THREE.MeshBasicMaterial({ color: 0xff3355 }),
+    poleB: new THREE.MeshBasicMaterial({ color: 0x3d6bff }),
+    gem: new THREE.MeshBasicMaterial({ color: 0x39ffce }),
+    gold: new THREE.MeshBasicMaterial({ color: 0xffe14a }),
+    cloth: new THREE.MeshLambertMaterial({ color: 0xff3344 }),
+    clothD: new THREE.MeshLambertMaterial({ color: 0xc41830 }),
+    pants: new THREE.MeshLambertMaterial({ color: 0x1b2340 }),
+    skin: new THREE.MeshLambertMaterial({ color: 0xf0c0a0 }),
+    ski: new THREE.MeshLambertMaterial({ color: 0x141820 }),
+    goggle: new THREE.MeshBasicMaterial({ color: 0x39ffce }),
+    hat: new THREE.MeshLambertMaterial({ color: 0xffe14a })
+  };
+  const GEO = {
+    trunk: new THREE.BoxGeometry(0.4, 0.9, 0.4),
+    fA: new THREE.BoxGeometry(1.3, 0.7, 1.3),
+    fB: new THREE.BoxGeometry(0.95, 0.55, 0.95),
+    fC: new THREE.BoxGeometry(0.5, 0.45, 0.5),
+    pole: new THREE.BoxGeometry(0.28, 2.7, 0.28),
+    bar: new THREE.BoxGeometry(1, 0.22, 0.22),
+    rock: new THREE.BoxGeometry(1.15, 0.85, 1.05),
+    gem: new THREE.BoxGeometry(0.36, 0.52, 0.36)
+  };
+
+  const props = [];
+  const gates = [];
+  const hazards = [];
+  const walls = [];
+  const ices = [];
+  const ramps = [];
+  const gems = [];
+  const checks = [];
+  let finishZ = -1400;
+  let gatesTotal = 0;
+
+  function track(mesh) {
+    scene.add(mesh);
+    props.push(mesh);
+    return mesh;
+  }
+
+  function addTree(x, z, s) {
+    s = s || 1;
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.scale.setScalar(s);
+    const trunk = new THREE.Mesh(GEO.trunk, MAT.trunk);
+    trunk.position.y = 0.45;
+    const a = new THREE.Mesh(GEO.fA, MAT.pineDark);
+    a.position.y = 1.15;
+    const b = new THREE.Mesh(GEO.fB, MAT.pine);
+    b.position.y = 1.7;
+    const c = new THREE.Mesh(GEO.fC, MAT.pineDark);
+    c.position.y = 2.15;
+    g.add(trunk, a, b, c);
+    track(g);
+    hazards.push({ x: x, z: z, r: 0.55 * s });
+  }
+
+  function addRock(x, z) {
+    const m = new THREE.Mesh(GEO.rock, MAT.rock);
+    m.position.set(x, 0.4, z);
+    m.rotation.y = x * 0.3;
+    track(m);
+    hazards.push({ x: x, z: z, r: 0.7 });
+  }
+
+  function addSnowman(x, z) {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    function part(w, h, d, mat, y, zz) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.position.set(0, y, zz || 0);
+      g.add(m);
+    }
+    part(0.72, 0.7, 0.72, MAT.snow, 0.35);
+    part(0.52, 0.5, 0.52, MAT.snow, 0.9);
+    part(0.36, 0.36, 0.36, MAT.snow, 1.28);
+    part(0.42, 0.16, 0.42, MAT.trunk, 1.52);
+    part(0.1, 0.1, 0.28, MAT.poleR, 1.26, 0.24);
+    track(g);
+    hazards.push({ x: x, z: z, r: 0.5 });
+  }
+
+  function addWall(x, z, w, d, h) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), MAT.wall);
+    mesh.position.set(x, h / 2, z);
+    track(mesh);
+    walls.push({ x: x, z: z, w: w, d: d, h: h });
+  }
+
+  function addGate(x, z, gap) {
+    const left = new THREE.Mesh(GEO.pole, MAT.poleB);
+    left.position.set(x - gap / 2, 1.35, z);
+    const right = new THREE.Mesh(GEO.pole, MAT.poleR);
+    right.position.set(x + gap / 2, 1.35, z);
+    const barMat = new THREE.MeshBasicMaterial({ color: 0xffe14a });
+    const bar = new THREE.Mesh(GEO.bar, barMat);
+    bar.scale.x = gap;
+    bar.position.set(x, 2.65, z);
+    track(left);
+    track(right);
+    track(bar);
+    gates.push({ x: x, z: z, gap: gap, passed: false, barMat: barMat });
+    gatesTotal++;
+  }
+
+  function addRamp(x, z) {
+    const g = new THREE.Group();
+    for (let i = 0; i < 5; i++) {
+      const h = 0.18 + i * 0.2;
+      const step = new THREE.Mesh(new THREE.BoxGeometry(5.2, h, 1.15), MAT.snow);
+      step.position.set(0, h / 2, -i * 1.15);
+      g.add(step);
+    }
+    g.position.set(x, 0, z);
+    track(g);
+    ramps.push({ x: x, z: z - 2.3, w: 5.2, d: 6.2 });
+  }
+
+  function addIce(x, z, w, d) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, 0.1, d), MAT.ice);
+    mesh.position.set(x, 0.05, z);
+    track(mesh);
+    ices.push({ x: x, z: z, w: w, d: d });
+  }
+
+  function addGem(x, z) {
+    const mesh = new THREE.Mesh(GEO.gem, MAT.gem);
+    mesh.position.set(x, 0.75, z);
+    track(mesh);
+    gems.push({ x: x, z: z, mesh: mesh, got: false, phase: Math.random() * 6 });
+  }
+
+  function addArch(x, z, gap, isFinish) {
+    addWall(x - gap / 2 - 0.45, z, 0.9, 0.9, 4.2);
+    addWall(x + gap / 2 + 0.45, z, 0.9, 0.9, 4.2);
+    const beam = new THREE.Mesh(
+      new THREE.BoxGeometry(gap + 1.8, 0.4, 0.5),
+      isFinish ? MAT.gold : MAT.gem
+    );
+    beam.position.set(x, 4.15, z);
+    track(beam);
+    if (isFinish) finishZ = z;
+    else checks.push({ z: z, passed: false });
+  }
+
+  function spawnPattern(kind, z, i) {
+    const side = i % 2 === 0 ? -1 : 1;
+    if (kind === 'wide') {
+      addGate(0, z - 28, 8);
+      addTree(-10, z - 12, 1);
+      addTree(10, z - 20, 1.1);
+      addTree(-11, z - 40, 0.9);
+      addGem(side * 2.2, z - 36);
+    } else if (kind === 'offset') {
+      addGate(side * 3.6, z - 24, 4.2);
+      addTree(-side * 8, z - 16, 1);
+      addTree(side * 9, z - 38, 1.05);
+      addRock(-side * 2, z - 40);
+    } else if (kind === 'slalom' || kind === 'slalomTight' || kind === 'final') {
+      const amp = kind === 'slalomTight' ? 5.4 : kind === 'final' ? 3.2 : 4.4;
+      const gap = kind === 'slalomTight' ? 3.15 : kind === 'final' ? 5.5 : 3.9;
+      addGate(-amp, z - 12, gap);
+      addGate(amp, z - 26, gap);
+      addGate(-amp * 0.75, z - 40, gap);
+      addTree(-11, z - 18, 1);
+      addTree(11, z - 34, 1);
+      if (kind !== 'final') addGem(0, z - 46);
+    } else if (kind === 'trees' || kind === 'dense') {
+      const n = kind === 'dense' ? 9 : 6;
+      for (let k = 0; k < n; k++) {
+        const s = k % 2 === 0 ? -1 : 1;
+        const x = s * (3.4 + ((k * 37 + i * 13) % 7));
+        const zz = z - 8 - k * ((CHUNK - 14) / n);
+        if (kind === 'dense' && k % 3 === 0) addRock(x * 0.45, zz);
+        else addTree(x, zz, 0.85 + (k % 3) * 0.15);
+      }
+      addGem(-side * 1.5, z - 30);
+    } else if (kind === 'jump') {
+      addRamp(0, z - 12);
+      addTree(-8.5, z - 10, 1);
+      addTree(8.5, z - 10, 1);
+      addGate(0, z - 38, 5.2);
+      addGem(0, z - 32);
+    } else if (kind === 'ice') {
+      addIce(0, z - 26, 18, 44);
+      addGate(-3.4, z - 16, 3.6);
+      addGate(3.6, z - 38, 3.6);
+      addTree(-12, z - 24, 1);
+      addTree(12, z - 24, 1);
+    } else if (kind === 'canyon' || kind === 'canyonTight') {
+      const half = kind === 'canyonTight' ? 4.8 : 6.4;
+      addWall(-half - 1.1, z - 26, 2.2, 48, 3.2);
+      addWall(half + 1.1, z - 26, 2.2, 48, 3.2);
+      addGate(0, z - 18, kind === 'canyonTight' ? 3.3 : 4.4);
+      addRock(side * (half - 1.8), z - 36);
+      addGem(0, z - 42);
+    } else if (kind === 'snow') {
+      addSnowman(-3.2, z - 12);
+      addSnowman(4.2, z - 22);
+      addSnowman(-4.4, z - 34);
+      addSnowman(3.1, z - 44);
+      addGate(0, z - 28, 4.4);
+    } else if (kind === 'checkpoint') {
+      addArch(0, z - 26, 8, false);
+      addGem(-2.2, z - 36);
+      addGem(2.2, z - 36);
+    } else if (kind === 'finish') {
+      addArch(0, z - 18, 10, true);
+      addGem(-1.6, z - 8);
+      addGem(1.6, z - 8);
+    }
+  }
+
+  const COURSE = [
+    'wide', 'wide', 'trees', 'offset', 'jump', 'offset', 'slalom', 'trees',
+    'ice', 'canyon', 'snow', 'jump', 'dense', 'checkpoint', 'slalom',
+    'canyonTight', 'ice', 'snow', 'dense', 'jump', 'slalomTight', 'trees',
+    'canyon', 'checkpoint', 'slalomTight', 'dense', 'final', 'finish'
+  ];
+
+  (function buildCourse() {
+    let z = 0;
+    for (let i = 0; i < COURSE.length; i++) {
+      spawnPattern(COURSE[i], z, i);
+      z -= CHUNK;
+    }
+    const len = 1680;
+    addWall(-24, -len / 2, 8, len, 1.6);
+    addWall(24, -len / 2, 8, len, 1.6);
+  })();
+
+  function buildSkier() {
+    const g = new THREE.Group();
+    function box(w, h, d, mat, x, y, z, parent) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.position.set(x, y, z);
+      (parent || g).add(m);
+      return m;
+    }
+    box(0.18, 0.06, 1.35, MAT.ski, -0.18, 0.08, 0.08);
+    box(0.18, 0.06, 1.35, MAT.ski, 0.18, 0.08, 0.08);
+    box(0.16, 0.36, 0.16, MAT.pants, -0.14, 0.32, 0);
+    box(0.16, 0.36, 0.16, MAT.pants, 0.14, 0.32, 0);
+    const torso = new THREE.Group();
+    torso.position.set(0, 0.5, 0);
+    g.add(torso);
+    box(0.48, 0.46, 0.28, MAT.cloth, 0, 0.24, 0, torso);
+    box(0.12, 0.34, 0.12, MAT.clothD, -0.32, 0.2, 0, torso);
+    box(0.12, 0.34, 0.12, MAT.clothD, 0.32, 0.2, 0, torso);
+    box(0.05, 0.72, 0.05, MAT.ski, -0.42, 0.02, 0.15, torso);
+    box(0.05, 0.72, 0.05, MAT.ski, 0.42, 0.02, 0.15, torso);
+    box(0.32, 0.28, 0.28, MAT.skin, 0, 0.6, 0, torso);
+    box(0.36, 0.1, 0.12, MAT.goggle, 0, 0.62, 0.14, torso);
+    box(0.38, 0.16, 0.34, MAT.hat, 0, 0.78, 0, torso);
+    box(0.12, 0.12, 0.12, MAT.hat, 0, 0.92, -0.02, torso);
+    const shadow = new THREE.Mesh(
+      new THREE.BoxGeometry(0.9, 0.04, 1.1),
+      new THREE.MeshBasicMaterial({ color: 0x0a1020 })
+    );
+    shadow.position.y = 0.03;
+    scene.add(g);
+    scene.add(shadow);
+    return { group: g, torso: torso, shadow: shadow };
+  }
+  const skier = buildSkier();
+
+  const sparkGeo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
+  const sparks = [];
+  for (let i = 0; i < 28; i++) {
+    const m = new THREE.Mesh(sparkGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    m.visible = false;
+    m.userData.v = new THREE.Vector3();
+    m.userData.life = 0;
+    scene.add(m);
+    sparks.push(m);
+  }
+  let sparkCursor = 0;
+
+  function burst(x, y, z, color) {
+    for (let i = 0; i < 8; i++) {
+      const m = sparks[sparkCursor++ % sparks.length];
+      m.visible = true;
+      m.position.set(x, y, z);
+      m.material.color.setHex(color);
+      m.userData.v.set((Math.random() - 0.5) * 7, 2 + Math.random() * 5, (Math.random() - 0.5) * 7);
+      m.userData.life = 0.45;
+    }
+  }
+
+  const player = { x: 0, y: 0, z: 14 };
+  let yaw = 0;
+  let speed = 0;
+  let vy = 0;
+  let raceTime = 0;
+  let penalty = 0;
+  let stun = 0;
+  let combo = 0;
+  let bestCombo = 0;
+  let gatesHit = 0;
+  let airT = 0;
+  let airborne = false;
+  let trick = false;
+  let rampLock = false;
+  let arm = 0;
+  let trauma = 0;
+  let clock = 0;
+  let state = 'title';
+  let prevJump = false;
+  let prevR = false;
+  let prevEsc = false;
+  let prevM = false;
+  let prevStart = false;
+  let prevA = false;
+  let steerOverride = null;
+  let touchSteer = 0;
+  let touchY = 0;
+  let touchTuck = false;
+  let touchBrake = false;
+  let touchJump = false;
+  let flashT = 0;
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function readBest() {
+    try {
+      const n = Number(localStorage.getItem(BEST_KEY) || '');
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    } catch (e) {
+      return 0;
+    }
+  }
+  function writeBest(total) {
+    try {
+      const prev = readBest();
+      if (!prev || total < prev) {
+        localStorage.setItem(BEST_KEY, String(total));
+        return true;
+      }
+    } catch (e) { /* ignore quota / private mode */ }
+    return false;
+  }
+
+  function fmt(t) {
+    if (t < 0) t = 0;
+    const m = Math.floor(t / 60);
+    const s = t - m * 60;
+    return m + ':' + s.toFixed(2).padStart(5, '0');
+  }
+
+  function refreshBestLabels() {
+    const b = readBest();
+    const label = b ? 'BEST ' + fmt(b) : 'NO RECORD YET';
+    bestLine.textContent = label;
+    bestHud.textContent = b ? 'BEST ' + fmt(b) : '';
+  }
+  refreshBestLabels();
+
+  function flash(text) {
+    flashEl.textContent = text;
+    flashEl.style.opacity = '1';
+    flashT = 0.85;
+  }
+
+  function hideOverlay() { overlay.style.display = 'none'; }
+  function showOverlay() { overlay.style.display = 'flex'; }
+
+  function resetRun() {
+    player.x = 0;
+    player.y = 0;
+    player.z = 14;
+    yaw = 0;
+    speed = 0;
+    vy = 0;
+    raceTime = 0;
+    penalty = 0;
+    stun = 0;
+    combo = 0;
+    bestCombo = 0;
+    gatesHit = 0;
+    airT = 0;
+    airborne = false;
+    trick = false;
+    rampLock = false;
+    trauma = 0;
+    finishLocked = false;
+    for (let i = 0; i < gates.length; i++) {
+      gates[i].passed = false;
+      gates[i].barMat.color.setHex(0xffe14a);
+    }
+    for (let i = 0; i < gems.length; i++) {
+      gems[i].got = false;
+      gems[i].mesh.visible = true;
+    }
+    for (let i = 0; i < checks.length; i++) checks[i].passed = false;
+    snapCam();
+  }
+
+  function fxz() {
+    return { fx: -Math.sin(yaw), fz: -Math.cos(yaw) };
+  }
+
+  function snapCam() {
+    const f = fxz();
+    camera.position.set(player.x - f.fx * 7.6, player.y + 3.3, player.z - f.fz * 7.6);
+    camera.lookAt(player.x + f.fx * 2, player.y + 1, player.z + f.fz * 2);
+  }
+
+  function setPause(on) {
+    if (on) {
+      state = 'pause';
+      titleEl.textContent = 'PAUSED';
+      blurbEl.textContent = 'The mountain holds.';
+      startBtn.textContent = 'Resume';
+      helpEl.style.display = 'none';
+      showOverlay();
+    } else {
+      state = 'play';
+      hideOverlay();
+      renderer.domElement.focus();
+    }
+  }
+
+  function begin() {
+    ensureAudio();
+    resetRun();
+    state = 'play';
+    arm = 0.25;
+    hideOverlay();
+    helpEl.style.display = '';
+    renderer.domElement.focus();
+  }
+
+  function finishRace() {
+    state = 'finish';
+    const total = raceTime + penalty;
+    const record = writeBest(total);
+    refreshBestLabels();
+    titleEl.textContent = record ? 'NEW RECORD' : 'FINISH';
+    blurbEl.textContent =
+      'TIME ' + fmt(total) +
+      '\nGATES ' + gatesHit + '/' + gatesTotal +
+      '\nBEST COMBO x' + bestCombo;
+    startBtn.textContent = 'Retry';
+    helpEl.style.display = 'none';
+    showOverlay();
+    sndFinish();
+    burst(player.x, 1.2, player.z, 0xffe14a);
+  }
+
+  startBtn.addEventListener('click', () => {
+    ensureAudio();
+    if (state === 'pause') setPause(false);
+    else begin();
+  });
+
+  function bindHold(el, set) {
+    const down = (e) => { e.preventDefault(); set(true); };
+    const up = (e) => { e.preventDefault(); set(false); };
+    el.addEventListener('pointerdown', down);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+    el.addEventListener('pointerleave', up);
+  }
+  bindHold(document.getElementById('tuckBtn'), (v) => { touchTuck = v; });
+  bindHold(document.getElementById('brakeBtn'), (v) => { touchBrake = v; });
+  document.getElementById('jumpBtn').addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    touchJump = true;
+  });
+
+  let stickId = null;
+  function stickEnd(e) {
+    if (e.pointerId !== stickId) return;
+    stickId = null;
+    touchSteer = 0;
+    touchY = 0;
+    knobEl.style.left = '42px';
+    knobEl.style.top = '42px';
+  }
+  stickEl.addEventListener('pointerdown', (e) => {
+    stickId = e.pointerId;
+    stickEl.setPointerCapture(e.pointerId);
+    onStick(e);
+  });
+  stickEl.addEventListener('pointermove', onStick);
+  stickEl.addEventListener('pointerup', stickEnd);
+  stickEl.addEventListener('pointercancel', stickEnd);
+  function onStick(e) {
+    if (e.pointerId !== stickId) return;
+    const r = stickEl.getBoundingClientRect();
+    const dx = e.clientX - (r.left + r.width / 2);
+    const dy = e.clientY - (r.top + r.height / 2);
+    const max = 46;
+    const cx = Math.max(-max, Math.min(max, dx));
+    const cy = Math.max(-max, Math.min(max, dy));
+    touchSteer = Math.max(-1, Math.min(1, -cx / max));
+    touchY = Math.max(-1, Math.min(1, cy / max));
+    knobEl.style.left = (42 + cx * 0.7) + 'px';
+    knobEl.style.top = (42 + cy * 0.7) + 'px';
+  }
+
+  function deadzone(x, y) {
+    const dz = 0.16;
+    const m = Math.hypot(x, y);
+    if (m < dz) return { x: 0, y: 0 };
+    const s = ((m - dz) / (1 - dz)) / m;
+    return { x: x * s, y: y * s };
+  }
+
+  function getPad() {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (let i = 0; i < pads.length; i++) {
+      if (pads[i] && pads[i].connected) return pads[i];
+    }
+    return null;
+  }
+
+  function sampleInput() {
+    let steer = 0;
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) steer += 1;
+    if (keys.has('KeyD') || keys.has('ArrowRight')) steer -= 1;
+    const pad = getPad();
+    let tuck = keys.has('KeyW') || keys.has('ArrowUp') || touchTuck;
+    let brake = keys.has('KeyS') || keys.has('ArrowDown') || touchBrake;
+    let jumpDown = keys.has('Space') || keys.has('KeyJ');
+    let startEdge = false;
+    let aEdge = false;
+    if (pad) {
+      const stick = deadzone(pad.axes[0] || 0, pad.axes[1] || 0);
+      steer += -stick.x;
+      if (pad.buttons[14] && pad.buttons[14].pressed) steer += 1;
+      if (pad.buttons[15] && pad.buttons[15].pressed) steer -= 1;
+      if (stick.y < -0.45) tuck = true;
+      if (stick.y > 0.5) brake = true;
+      const rt = pad.buttons[7] ? pad.buttons[7].value : 0;
+      const lt = pad.buttons[6] ? pad.buttons[6].value : 0;
+      if (rt > 0.25) tuck = true;
+      if (lt > 0.25) brake = true;
+      const aDown = !!(pad.buttons[0] && pad.buttons[0].pressed);
+      const startDown = !!(pad.buttons[9] && pad.buttons[9].pressed);
+      aEdge = aDown && !prevA;
+      startEdge = startDown && !prevStart;
+      prevA = aDown;
+      prevStart = startDown;
+      if (aDown) jumpDown = true;
+      hintEl.textContent = 'STICK steer · RT tuck · LT brake · A jump · START pause · R retry';
+    } else if (touchSteer || touchTuck || touchBrake || matchMedia('(pointer: coarse)').matches) {
+      hintEl.textContent = 'STICK steer · TUCK · BRAKE · JUMP';
+    } else {
+      hintEl.textContent = 'A/D steer · W tuck · S brake · SPACE jump · R retry · ESC pause · M mute';
+    }
+    steer += touchSteer;
+    if (touchY < -0.4) tuck = true;
+    if (touchY > 0.45) brake = true;
+    if (steerOverride !== null) steer = steerOverride;
+    steer = Math.max(-1, Math.min(1, steer));
+    const jumpEdge = (jumpDown && !prevJump) || touchJump || aEdge;
+    prevJump = jumpDown;
+    touchJump = false;
+    const rEdge = keys.has('KeyR') && !prevR;
+    prevR = keys.has('KeyR');
+    const escEdge = keys.has('Escape') && !prevEsc;
+    prevEsc = keys.has('Escape');
+    const mEdge = keys.has('KeyM') && !prevM;
+    prevM = keys.has('KeyM');
+    return { steer: steer, tuck: tuck, brake: brake, jumpEdge: jumpEdge, startEdge: startEdge, rEdge: rEdge, escEdge: escEdge, mEdge: mEdge, pad: pad };
+  }
+
+  function inRect(px, pz, box) {
+    return Math.abs(px - box.x) <= box.w / 2 && Math.abs(pz - box.z) <= box.d / 2;
+  }
+
+  function crash(label, pen, slow) {
+    speed *= slow;
+    stun = Math.max(stun, 0.4);
+    combo = 0;
+    penalty += pen;
+    trauma = Math.min(1, trauma + 0.85);
+    flash(label);
+    sndCrash();
+    burst(player.x, 0.6, player.z, 0xff3355);
+    const pad = getPad();
+    try {
+      if (pad && pad.vibrationActuator && pad.vibrationActuator.playEffect) {
+        pad.vibrationActuator.playEffect('dual-rumble', {
+          duration: 140,
+          strongMagnitude: 0.7,
+          weakMagnitude: 0.4
+        });
+      }
+    } catch (e) { /* some browsers reject haptics outside a gesture */ }
+  }
+
+  function sim(dt, input) {
+    if (arm > 0) arm -= dt;
+    raceTime += dt;
+    const prevZ = player.z;
+
+    let onIce = false;
+    for (let i = 0; i < ices.length; i++) {
+      if (inRect(player.x, player.z, ices[i])) { onIce = true; break; }
+    }
+    let onRamp = false;
+    for (let i = 0; i < ramps.length; i++) {
+      if (inRect(player.x, player.z, ramps[i]) && player.y < 1.2) { onRamp = true; break; }
+    }
+
+    const tuck = input.tuck && stun <= 0;
+    const brake = input.brake && stun <= 0;
+    let accel = 7.5;
+    if (tuck) accel = 14;
+    if (brake) accel = -16;
+    if (stun > 0) accel = -6;
+    let drag = onIce ? 0.1 : 0.34;
+    speed += accel * dt;
+    speed -= speed * drag * dt;
+    if (!brake && stun <= 0 && speed < 7) speed += (7 - speed) * 3 * dt;
+    const cap = tuck ? 30 : 23;
+    if (speed > cap) speed = cap;
+    if (speed < 0) speed = 0;
+    if (Math.abs(player.x) > 15) speed -= dt * 8;
+
+    let steer = stun > 0 ? 0 : input.steer;
+    const speedFactor = Math.max(0.5, Math.min(1, speed / 16));
+    const turn = (onIce ? 1.15 : 2.55) * speedFactor;
+    yaw += steer * turn * dt;
+    if (Math.abs(steer) < 0.05) yaw *= Math.exp(-0.85 * dt);
+    if (yaw > MAX_YAW) yaw = MAX_YAW;
+    if (yaw < -MAX_YAW) yaw = -MAX_YAW;
+
+    const f = fxz();
+    player.x += f.fx * speed * dt;
+    player.z += f.fz * speed * dt;
+
+    vy += -32 * dt;
+    player.y += vy * dt;
+
+    let launched = false;
+    if (onRamp && !rampLock && player.y < 1.6) {
+      vy = 13;
+      if (player.y < 0.25) player.y = 0.25;
+      speed += 3.5;
+      rampLock = true;
+      launched = true;
+      airborne = true;
+      airT = 0;
+      sndJump();
+      burst(player.x, 0.4, player.z, 0xe8f1ff);
+    }
+    if (!onRamp) rampLock = false;
+
+    if (!launched && player.y <= 0) {
+      const hard = vy < -16;
+      if (airborne && airT > 0.32 && trick && !hard) {
+        penalty -= 0.5;
+        flash('CLEAN');
+        sndGate(3);
+        burst(player.x, 0.5, player.z, 0x39ffce);
+      } else if (airborne && hard && airT > 0.2) {
+        penalty += 0.8;
+        speed *= 0.72;
+        trauma = Math.min(1, trauma + 0.7);
+        combo = 0;
+        flash('HARD LAND');
+        sndCrash();
+      }
+      player.y = 0;
+      vy = 0;
+      airborne = false;
+      airT = 0;
+      trick = false;
+    } else if (player.y > 0.05) {
+      airT += dt;
+      airborne = true;
+    }
+
+    if (input.jumpEdge && arm <= 0 && stun <= 0) {
+      input.jumpEdge = false;
+      if (!launched && player.y <= 0.06) {
+        vy = 9.2;
+        airborne = true;
+        airT = 0;
+        trick = false;
+        sndJump();
+      } else if (player.y > 0.25) {
+        trick = true;
+      }
+    }
+
+    for (let i = 0; i < walls.length; i++) {
+      const w = walls[i];
+      const dx = player.x - w.x;
+      const dz = player.z - w.z;
+      const hx = w.w / 2 + 0.42;
+      const hz = w.d / 2 + 0.42;
+      if (Math.abs(dx) < hx && Math.abs(dz) < hz && player.y < w.h) {
+        const px = hx - Math.abs(dx);
+        const pz = hz - Math.abs(dz);
+        if (px < pz) player.x += Math.sign(dx || 1) * px;
+        else player.z += Math.sign(dz || 1) * pz;
+        speed *= 0.99;
+      }
+    }
+
+    if (stun > 0) stun -= dt;
+    if (stun <= 0) {
+      for (let i = 0; i < hazards.length; i++) {
+        const h = hazards[i];
+        const dx = player.x - h.x;
+        const dz = player.z - h.z;
+        if (dx * dx + dz * dz < (h.r + 0.35) * (h.r + 0.35) && player.y < 1.3) {
+          const away = Math.atan2(dx, dz);
+          player.x += Math.sin(away) * 0.6;
+          player.z += Math.cos(away) * 0.6;
+          crash('HIT', 1.5, 0.48);
+          break;
+        }
+      }
+    }
+
+    for (let i = 0; i < gates.length; i++) {
+      const g = gates[i];
+      if (g.passed) continue;
+      if (prevZ >= g.z && player.z < g.z) {
+        g.passed = true;
+        const inside = Math.abs(player.x - g.x) <= g.gap / 2 - 0.05;
+        if (inside) {
+          gatesHit++;
+          combo++;
+          if (combo > bestCombo) bestCombo = combo;
+          penalty -= 0.12 * Math.min(combo, 8);
+          g.barMat.color.setHex(0x39ff88);
+          flash(combo > 1 ? combo + 'x COMBO' : 'GATE');
+          sndGate(combo);
+        } else {
+          combo = 0;
+          penalty += 2;
+          g.barMat.color.setHex(0xff3355);
+          flash('MISSED');
+          sndMiss();
+        }
+      }
+    }
+
+    for (let i = 0; i < checks.length; i++) {
+      const c = checks[i];
+      if (!c.passed && prevZ >= c.z && player.z < c.z) {
+        c.passed = true;
+        flash('CHECKPOINT');
+        sndGate(2);
+      }
+    }
+
+    for (let i = 0; i < gems.length; i++) {
+      const gem = gems[i];
+      if (gem.got) continue;
+      const dx = player.x - gem.x;
+      const dz = player.z - gem.z;
+      if (dx * dx + dz * dz < 0.85 && player.y < 1.6) {
+        gem.got = true;
+        gem.mesh.visible = false;
+        penalty -= 0.4;
+        flash('GEM');
+        sndGem();
+        burst(gem.x, 0.8, gem.z, 0x39ffce);
+      }
+    }
+
+    if (!finishLocked && prevZ >= finishZ && player.z < finishZ) {
+      finishLocked = true;
+      finishRace();
+    }
+
+    if (player.z > 30) player.z = 30;
+  }
+
+  let finishLocked = false;
+
+  function present(dt, input) {
+    clock += dt;
+    const f = fxz();
+    const tuck = input.tuck && state === 'play';
+    skier.group.position.set(player.x, player.y, player.z);
+    skier.group.lookAt(player.x + f.fx, player.y, player.z + f.fz);
+    skier.group.rotateZ(input.steer * -0.45);
+    if (stun > 0) skier.group.rotateY(stun * 12);
+    skier.torso.rotation.x = tuck ? 0.85 : (airborne ? (trick ? -0.4 : -0.15) : 0.18);
+    skier.torso.position.y = 0.5 + Math.sin(clock * Math.max(6, speed) * 0.55) * (tuck ? 0.01 : 0.035);
+    const lift = Math.min(1.4, player.y);
+    skier.shadow.position.set(player.x, 0.03, player.z);
+    skier.shadow.scale.setScalar(Math.max(0.35, 1 - lift * 0.45));
+
+    if (state === 'title') {
+      camera.position.set(Math.sin(clock * 0.22) * 7, 4.2, 20);
+      camera.lookAt(0, 1, -16);
+    } else {
+      const k = 1 - Math.exp(-5.5 * dt);
+      const tx = player.x - f.fx * 7.6;
+      const ty = player.y + 3.25;
+      const tz = player.z - f.fz * 7.6;
+      camera.position.x += (tx - camera.position.x) * k;
+      camera.position.y += (ty - camera.position.y) * k;
+      camera.position.z += (tz - camera.position.z) * k;
+      camera.lookAt(player.x + f.fx * 3, player.y + 1.05, player.z + f.fz * 3);
+      if (!reduceMotion && trauma > 0) {
+        const s = trauma * trauma;
+        camera.position.x += (Math.random() - 0.5) * s * 0.7;
+        camera.position.y += (Math.random() - 0.5) * s * 0.35;
+      }
+    }
+    trauma = Math.max(0, trauma - dt * 1.7);
+
+    ground.position.set(player.x, 0, player.z);
+    snowTex.offset.set(player.x * (90 / 700), -player.z * (90 / 700));
+
+    for (let i = 0; i < gems.length; i++) {
+      const gem = gems[i];
+      if (gem.got) continue;
+      gem.mesh.rotation.y += dt * 2.2;
+      gem.mesh.position.y = 0.7 + Math.sin(clock * 3 + gem.phase) * 0.12;
+    }
+
+    for (let i = 0; i < sparks.length; i++) {
+      const m = sparks[i];
+      if (!m.visible) continue;
+      m.userData.life -= dt;
+      if (m.userData.life <= 0) { m.visible = false; continue; }
+      m.userData.v.y -= 18 * dt;
+      m.position.addScaledVector(m.userData.v, dt);
+    }
+
+    if (windGain) {
+      const target = state === 'play' ? Math.min(0.035, speed * 0.0011) : 0.004;
+      windGain.gain.value += (target - windGain.gain.value) * Math.min(1, dt * 3);
+    }
+    if (musicOn && audio && state === 'play') {
+      musicAcc += dt;
+      if (musicAcc > 0.2) {
+        musicAcc = 0;
+        tone(MELODY[musicStep % MELODY.length], 0.16, 'square', 0.018);
+        musicStep++;
+      }
+    }
+
+    const shown = raceTime + penalty;
+    timeEl.textContent = fmt(state === 'title' ? 0 : shown);
+    const meters = Math.max(0, Math.floor(14 - player.z));
+    distEl.textContent = meters + ' m';
+    gatesEl.textContent = 'GATES ' + gatesHit + '/' + gatesTotal;
+    comboEl.textContent = combo > 1 ? 'COMBO x' + combo : '';
+    const cap = input.tuck ? 30 : 23;
+    fillEl.style.width = Math.max(0, Math.min(100, (speed / cap) * 100)) + '%';
+    fillEl.style.background = input.tuck ? '#ffe14a' : '#39ffce';
+
+    if (flashT > 0) {
+      flashT -= dt;
+      flashEl.style.opacity = flashT > 0 ? String(Math.min(1, flashT * 2)) : '0';
+    }
+
+    renderer.render(scene, camera);
+  }
+
+  function resize() {
+    const scale = Math.max(2, Math.min(4, Math.round(window.innerWidth / 360)));
+    const w = Math.max(160, Math.floor(window.innerWidth / scale));
+    const h = Math.max(100, Math.floor(window.innerHeight / scale));
+    renderer.setSize(w, h, false);
+    renderer.domElement.style.width = '100vw';
+    renderer.domElement.style.height = '100vh';
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  let last = performance.now();
+  let lastInput = { steer: 0, tuck: false, brake: false, jumpEdge: false };
+
+  function frame(now) {
+    let dt = (now - last) / 1000;
+    last = now;
+    if (dt > 0.05) dt = 0.05;
+    if (dt < 0) dt = 0;
+    const input = sampleInput();
+    lastInput = input;
+
+    if (input.mEdge) {
+      musicOn = !musicOn;
+      flash(musicOn ? 'MUSIC ON' : 'MUSIC OFF');
+    }
+    if (input.rEdge && state !== 'title') begin();
+    if (input.escEdge || (input.startEdge && state === 'play')) {
+      if (state === 'play') setPause(true);
+    } else if (input.startEdge && state === 'pause') {
+      setPause(false);
+    } else if ((input.startEdge || input.jumpEdge) && (state === 'title' || state === 'finish') && arm <= 0) {
+      if (state === 'title' || state === 'finish') begin();
+    }
+
+    if (state === 'play') {
+      let left = dt;
+      const step = 1 / 60;
+      while (left > 0.0001) {
+        const h = Math.min(step, left);
+        sim(h, input);
+        left -= h;
+        if (state !== 'play') break;
+      }
+    }
+    present(dt, input);
+    requestAnimationFrame(frame);
+  }
+
+  window.__controlsTest = {
+    getYaw: function () { return yaw; },
+    getSpeed: function () { return speed; },
+    setKeys: function (codes) {
+      keys.clear();
+      for (let i = 0; i < codes.length; i++) keys.add(codes[i]);
+    },
+    setSteer: function (v) { steerOverride = v; }
+  };
+
+  refreshBestLabels();
+  snapCam();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
