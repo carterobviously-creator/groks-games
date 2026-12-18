@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>8-Bit Voxel Salvage</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #070b16; overflow: hidden; font-family: 'Courier New', monospace; color: #d1fae5; touch-action: none; }
+  canvas { image-rendering: pixelated; image-rendering: crisp-edges; display: block; width: 100vw; height: 100vh; }
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 2; }
+  #top { position: absolute; top: 10px; left: 12px; text-shadow: 2px 2px #000; line-height: 1.35; }
+  #score { font-size: 22px; color: #39ff14; }
+  #sub { font-size: 13px; color: #a7f3d0; }
+  #fuelWrap { margin-top: 6px; width: 180px; height: 12px; border: 3px solid #064e3b; background: #022c22; }
+  #fuelBar { height: 100%; width: 100%; background: #22d3ee; }
+  #goal { position: absolute; top: 12px; right: 12px; text-align: right; text-shadow: 2px 2px #000; font-size: 13px; color: #fde68a; }
+  #arrow { font-size: 28px; color: #facc15; display: inline-block; }
+  #map { position: absolute; left: 12px; bottom: 12px; width: 112px; height: 112px; border: 3px solid #14532d; background: #020617; image-rendering: pixelated; }
+  @media (pointer: coarse) {
+    #map { bottom: 150px; }
+    #dropHint { bottom: 28%; }
+  }
+  #toast { position: absolute; top: 22%; left: 50%; transform: translateX(-50%); color: #fef08a; font-size: 22px; text-shadow: 3px 3px #000; opacity: 0; }
+  #dropHint { position: absolute; bottom: 18%; left: 50%; transform: translateX(-50%); color: #4ade80; font-size: 20px; letter-spacing: 1px; text-shadow: 3px 3px #000; display: none; }
+  #overlay { position: fixed; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; background: rgba(2, 6, 16, 0.72); }
+  #card { width: min(520px, calc(100% - 28px)); background: #0b1220; border: 4px solid #39ff14; box-shadow: 8px 8px #000; padding: 22px 20px 18px; text-align: center; }
+  #card h1 { margin: 0 0 8px; font-size: clamp(26px, 6vw, 40px); color: #39ff14; text-shadow: 4px 4px #000; }
+  #card p { margin: 8px 0; color: #bbf7d0; font-size: 14px; line-height: 1.45; }
+  #card .keys { color: #fde68a; font-size: 13px; }
+  button { background: #39ff14; color: #052e16; border: none; font-family: inherit; font-weight: 800; font-size: 18px; padding: 12px 28px; cursor: pointer; margin-top: 8px; }
+  button:hover { background: #a3e635; }
+  #touch { display: none; position: fixed; inset: auto 0 8px 0; z-index: 4; height: 150px; pointer-events: none; }
+  #stick { pointer-events: auto; position: absolute; left: 18px; bottom: 8px; width: 118px; height: 118px; border: 3px solid #39ff14; border-radius: 50%; background: rgba(0,0,0,0.35); touch-action: none; }
+  #knob { position: absolute; left: 37px; top: 37px; width: 44px; height: 44px; background: #39ff14; border-radius: 50%; }
+  #actions { pointer-events: none; position: absolute; right: 16px; bottom: 10px; display: flex; gap: 10px; }
+  #actions button { pointer-events: auto; width: 84px; height: 84px; border-radius: 12px; margin: 0; font-size: 13px; }
+  #btnBrake { background: #fde68a; }
+</style>
+</head>
+<body>
+<div id="hud">
+  <div id="top">
+    <div id="score">SCORE 0</div>
+    <div id="sub">TIME 90 · LIVES 3 · HOLD 0/3</div>
+    <div id="fuelWrap"><div id="fuelBar"></div></div>
+  </div>
+  <div id="goal"><div id="arrow">▲</div><div id="goalText">CRATES</div></div>
+  <div id="toast"></div>
+  <div id="dropHint">ON THE DOCK — HOLD S / LT TO DROP</div>
+  <canvas id="map" width="112" height="112"></canvas>
+</div>
+<div id="touch">
+  <div id="stick"><div id="knob"></div></div>
+  <div id="actions">
+    <button id="btnBrake" type="button">BRAKE</button>
+    <button id="btnThrust" type="button">THRUST</button>
+  </div>
+</div>
+<div id="overlay">
+  <div id="card">
+    <h1>VOXEL SALVAGE</h1>
+    <p>Pilot the tug. Fly through yellow crates (max 3), then brake over the green dock to cash them in.</p>
+    <p>Cyan drums refuel. Red wrecks crack the hull. Low crates sit near the spires — dive if you want them.</p>
+    <p class="keys">W / RT thrust · A left · D right · S / LT brake & drop<br>Arrow up / down altitude · R retries after a wreck</p>
+    <p id="bestLine">BEST 0</p>
+    <button id="startBtn" type="button">Start</button>
+  </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+if (!window.THREE) {
+  document.body.innerHTML = '<p style="color:#39ff14;font-family:monospace;padding:24px">3D engine failed to load. Reload to try again.</p>';
+  throw new Error('three.js missing');
+}
+
+const BEST_KEY = 'groks-voxel-salvage-best';
+const STEP = 1 / 60;
+const CELL = 1.7;
+const N = 42;
+const HALF = (N - 1) / 2;
+
+const scoreEl = document.getElementById('score');
+const subEl = document.getElementById('sub');
+const fuelBar = document.getElementById('fuelBar');
+const goalText = document.getElementById('goalText');
+const arrowEl = document.getElementById('arrow');
+const toastEl = document.getElementById('toast');
+const dropHint = document.getElementById('dropHint');
+const overlay = document.getElementById('overlay');
+const startBtn = document.getElementById('startBtn');
+const bestLine = document.getElementById('bestLine');
+const cardTitle = overlay.querySelector('h1');
+const cardPs = overlay.querySelectorAll('p');
+const mapCanvas = document.getElementById('map');
+const mapCtx = mapCanvas.getContext('2d');
+const touchEl = document.getElementById('touch');
+const coarse = window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+
+const keys = new Set();
+let state = 'title';
+let x = 0, z = 14, alt = 8, yaw = 0, speed = 0;
+let fuel = 100, lives = 3, score = 0, timeLeft = 90, immunity = 0, shake = 0;
+let deliveries = 0, idle = 0, toastT = 0, audioOn = false;
+let best = 0;
+try { best = parseInt(localStorage.getItem(BEST_KEY) || '0', 10) || 0; } catch (e) { best = 0; }
+bestLine.textContent = 'BEST ' + best;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x070b16);
+scene.fog = new THREE.Fog(0x070b16, 22, 78);
+const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 200);
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+renderer.setPixelRatio(1);
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.AmbientLight(0x8ea2c9, 0.72));
+const sun = new THREE.DirectionalLight(0xffe2b0, 0.95);
+sun.position.set(18, 28, 10);
+scene.add(sun);
+
+const heights = new Float32Array(N * N);
+const groundGeo = new THREE.BoxGeometry(CELL * 0.96, 1, CELL * 0.96);
+const groundMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+const ground = new THREE.InstancedMesh(groundGeo, groundMat, N * N);
+const dummy = new THREE.Object3D();
+const col = new THREE.Color();
+for (let iz = 0; iz < N; iz++) {
+  for (let ix = 0; ix < N; ix++) {
+    const wx = (ix - HALF) * CELL;
+    const wz = (iz - HALF) * CELL;
+    const r = Math.hypot(wx, wz);
+    const n = Math.sin(ix * 0.42) * Math.cos(iz * 0.36) + 0.55 * Math.sin(ix * 0.17 + iz * 0.21);
+    let h = 0.7 + Math.max(0, n) * 1.8;
+    if (r < 7.2) h = 0.55;
+    else if (n > 0.82 && r > 9 && r < 33) h = 4.6;
+    else if (r > 35) h = 2.4;
+    heights[iz * N + ix] = h;
+    dummy.position.set(wx, h * 0.5 - 0.15, wz);
+    dummy.scale.set(1, h, 1);
+    dummy.rotation.set(0, 0, 0);
+    dummy.updateMatrix();
+    const i = iz * N + ix;
+    ground.setMatrixAt(i, dummy.matrix);
+    let hex = 0x4b5563;
+    if (h > 3.4) hex = 0xdc2626;
+    else if (r < 7.2) hex = 0x1e293b;
+    else if (((ix * 5 + iz * 3) % 9) === 0) hex = 0x0f766e;
+    else if (n > 0.45) hex = 0x3f6212;
+    col.setHex(hex);
+    ground.setColorAt(i, col);
+  }
+}
+ground.instanceMatrix.needsUpdate = true;
+if (ground.instanceColor) ground.instanceColor.needsUpdate = true;
+scene.add(ground);
+
+function heightAt(wx, wz) {
+  let ix = Math.round(wx / CELL + HALF);
+  let iz = Math.round(wz / CELL + HALF);
+  ix = Math.max(0, Math.min(N - 1, ix));
+  iz = Math.max(0, Math.min(N - 1, iz));
+  return heights[iz * N + ix];
+}
+
+const pad = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.28, 8.2), new THREE.MeshLambertMaterial({ color: 0x14532d }));
+pad.position.set(0, 0.62, 0);
+scene.add(pad);
+const hMat = new THREE.MeshBasicMaterial({ color: 0x4ade80 });
+function hbar(w, d, px, pz) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.12, d), hMat);
+  m.position.set(px, 0.82, pz);
+  scene.add(m);
+}
+hbar(1.1, 4.2, -1.3, 0);
+hbar(1.1, 4.2, 1.3, 0);
+hbar(3.6, 1.1, 0, 0);
+const beam = new THREE.Mesh(new THREE.BoxGeometry(0.35, 16, 0.35), new THREE.MeshBasicMaterial({ color: 0x86efac, transparent: true, opacity: 0.28 }));
+beam.position.set(0, 8.5, 0);
+scene.add(beam);
+
+const starPos = new Float32Array(240 * 3);
+for (let i = 0; i < 240; i++) {
+  starPos[i * 3] = (Math.random() - 0.5) * 180;
+  starPos[i * 3 + 1] = 8 + Math.random() * 70;
+  starPos[i * 3 + 2] = (Math.random() - 0.5) * 180;
+}
+const starGeo = new THREE.BufferGeometry();
+starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xe2e8f0, size: 0.45 })));
+
+function lambert(hex) { return new THREE.MeshLambertMaterial({ color: hex }); }
+const ship = new THREE.Group();
+const model = new THREE.Group();
+const hull = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.42, 1.9), lambert(0xe85d04));
+hull.position.set(0, 0, -0.05);
+const cabin = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.38, 0.72), lambert(0xfde68a));
+cabin.position.set(0, 0.38, -0.2);
+const glass = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.08), new THREE.MeshBasicMaterial({ color: 0x083344 }));
+glass.position.set(0, 0.42, -0.52);
+const wingL = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.12, 0.42), lambert(0x9a3412));
+wingL.position.set(-0.95, -0.02, 0.15);
+const wingR = wingL.clone();
+wingR.position.x = 0.95;
+const engine = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.38, 0.48), lambert(0x1c1917));
+engine.position.set(0, 0, 0.82);
+const flameMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
+const flame = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.26, 0.55), flameMat);
+flame.position.set(0, 0, 1.25);
+flame.visible = false;
+model.add(hull, cabin, glass, wingL, wingR, engine, flame);
+ship.add(model);
+scene.add(ship);
+
+const slots = [
+  new THREE.Vector3(-0.55, 0.62, 0.05),
+  new THREE.Vector3(0.55, 0.62, 0.05),
+  new THREE.Vector3(0, 0.95, -0.05)
+];
+const crateGeo = new THREE.BoxGeometry(0.48, 0.48, 0.48);
+const crateMat = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
+const fuelGeo = new THREE.BoxGeometry(0.4, 0.7, 0.4);
+const fuelMat = new THREE.MeshLambertMaterial({ color: 0x22d3ee });
+const hazMat = new THREE.MeshLambertMaterial({ color: 0xef4444 });
+const hazGeo = new THREE.BoxGeometry(0.42, 0.42, 0.42);
+const crates = [];
+const fuels = [];
+const hazards = [];
+const tmp = new THREE.Vector3();
+const desired = new THREE.Vector3();
+const camPos = new THREE.Vector3(0, 14, 28);
+
+const partGeo = new THREE.BoxGeometry(0.22, 0.22, 0.22);
+const particles = [];
+for (let i = 0; i < 28; i++) {
+  const mesh = new THREE.Mesh(partGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  mesh.visible = false;
+  scene.add(mesh);
+  particles.push({ mesh, alive: false, vx: 0, vy: 0, vz: 0, life: 0 });
+}
+
+function burst(px, py, pz, hex) {
+  let n = 0;
+  for (const p of particles) {
+    if (p.alive) continue;
+    p.alive = true;
+    p.life = 0.45;
+    p.mesh.visible = true;
+    p.mesh.material.color.setHex(hex);
+    p.mesh.position.set(px, py, pz);
+    p.vx = (Math.random() - 0.5) * 9;
+    p.vy = 2 + Math.random() * 6;
+    p.vz = (Math.random() - 0.5) * 9;
+    if (++n >= 7) break;
+  }
+}
+
+function randAnnulus(minR, maxR) {
+  const a = Math.random() * Math.PI * 2;
+  const r = minR + Math.random() * (maxR - minR);
+  return [Math.cos(a) * r, Math.sin(a) * r];
+}
+
+function spawnCrate() {
+  const mesh = new THREE.Mesh(crateGeo, crateMat);
+  const [px, pz] = randAnnulus(9, 30);
+  mesh.position.set(px, 3.6 + Math.random() * 7.5, pz);
+  scene.add(mesh);
+  crates.push({ mesh, hooked: false, bob: Math.random() * 6 });
+}
+
+function spawnFuel() {
+  const mesh = new THREE.Mesh(fuelGeo, fuelMat);
+  const [px, pz] = randAnnulus(8, 28);
+  const baseY = 5 + Math.random() * 5;
+  mesh.position.set(px, baseY, pz);
+  scene.add(mesh);
+  fuels.push({ mesh, baseY, phase: Math.random() * 6 });
+}
+
+function spawnHazard() {
+  const g = new THREE.Group();
+  for (let i = 0; i < 4; i++) {
+    const m = new THREE.Mesh(hazGeo, hazMat);
+    m.position.set((i - 1.5) * 0.38, (i % 2) * 0.34 - 0.15, (i % 2) * 0.2);
+    g.add(m);
+  }
+  const orbit = 11 + Math.random() * 18;
+  const angle = Math.random() * Math.PI * 2;
+  const y = 5 + Math.random() * 5;
+  g.position.set(Math.cos(angle) * orbit, y, Math.sin(angle) * orbit);
+  scene.add(g);
+  hazards.push({ mesh: g, orbit, angle, y, spin: 0.25 + Math.random() * 0.55, dir: Math.random() < 0.5 ? 1 : -1 });
+}
+
+function clearDyn() {
+  for (const c of crates) c.mesh.removeFromParent();
+  for (const f of fuels) f.mesh.removeFromParent();
+  for (const h of hazards) h.mesh.removeFromParent();
+  crates.length = 0;
+  fuels.length = 0;
+  hazards.length = 0;
+}
+
+function fillField() {
+  clearDyn();
+  for (let i = 0; i < 7; i++) spawnCrate();
+  for (let i = 0; i < 5; i++) spawnFuel();
+  for (let i = 0; i < 6; i++) spawnHazard();
+}
+fillField();
+
+let hum = null;
+function ac() {
+  if (!window.__actx) window.__actx = new (window.AudioContext || window.webkitAudioContext)();
+  if (window.__actx.state === 'suspended') window.__actx.resume();
+  return window.__actx;
+}
+function beep(freq, dur, type, gain) {
+  if (!audioOn) return;
+  try {
+    const ctx = ac();
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = type || 'square';
+    o.frequency.value = freq;
+    g.gain.value = gain || 0.05;
+    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + dur);
+    o.connect(g); g.connect(ctx.destination);
+    o.start();
+    o.stop(ctx.currentTime + dur);
+  } catch (e) { /* autoplay */ }
+}
+function noise(dur) {
+  if (!audioOn) return;
+  try {
+    const ctx = ac();
+    const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const s = ctx.createBufferSource();
+    s.buffer = buf;
+    const g = ctx.createGain();
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = 800;
+    g.gain.value = 0.12;
+    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + dur);
+    s.connect(f); f.connect(g); g.connect(ctx.destination);
+    s.start();
+  } catch (e) { /* ignore */ }
+}
+function ensureHum() {
+  if (hum || !audioOn) return;
+  try {
+    const ctx = ac();
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = 'sawtooth';
+    o.frequency.value = 52;
+    g.gain.value = 0;
+    o.connect(g); g.connect(ctx.destination);
+    o.start();
+    hum = { o, g };
+  } catch (e) { hum = null; }
+}
+
+let tSteer = 0, tClimb = 0, tThrust = false, tBrake = false;
+const stick = document.getElementById('stick');
+const knob = document.getElementById('knob');
+function stickMove(e) {
+  const r = stick.getBoundingClientRect();
+  let dx = (e.clientX - (r.left + r.width / 2)) / (r.width / 2);
+  let dy = (e.clientY - (r.top + r.height / 2)) / (r.height / 2);
+  const m = Math.hypot(dx, dy) || 1;
+  if (m > 1) { dx /= m; dy /= m; }
+  tSteer = Math.max(-1, Math.min(1, -dx));
+  tClimb = Math.max(-1, Math.min(1, -dy));
+  knob.style.transform = 'translate(' + (dx * 30) + 'px,' + (dy * 30) + 'px)';
+}
+stick.addEventListener('pointerdown', (e) => { stick.setPointerCapture(e.pointerId); stickMove(e); });
+stick.addEventListener('pointermove', (e) => { if (e.pressure > 0 || e.buttons) stickMove(e); });
+function stickEnd() { tSteer = 0; tClimb = 0; knob.style.transform = ''; }
+stick.addEventListener('pointerup', stickEnd);
+stick.addEventListener('pointercancel', stickEnd);
+function bindHold(el, set) {
+  const on = (e) => { e.preventDefault(); set(true); };
+  const off = (e) => { e.preventDefault(); set(false); };
+  el.addEventListener('pointerdown', on);
+  el.addEventListener('pointerup', off);
+  el.addEventListener('pointerleave', off);
+  el.addEventListener('pointercancel', off);
+}
+bindHold(document.getElementById('btnThrust'), (v) => { tThrust = v; });
+bindHold(document.getElementById('btnBrake'), (v) => { tBrake = v; });
+
+window.addEventListener('keydown', (e) => {
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) e.preventDefault();
+  keys.add(e.code);
+  if (e.code === 'KeyR' && state === 'over') begin();
+  if ((e.code === 'Enter' || e.code === 'Space') && state !== 'play') begin();
+});
+window.addEventListener('keyup', (e) => keys.delete(e.code));
+window.addEventListener('blur', () => keys.clear());
+document.addEventListener('visibilitychange', () => { if (document.hidden) keys.clear(); });
+
+function readPad() {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  if (!pads) return null;
+  for (let i = 0; i < pads.length; i++) if (pads[i] && pads[i].connected) return pads[i];
+  return null;
+}
+
+function hookedCount() {
+  let n = 0;
+  for (const c of crates) if (c.hooked) n++;
+  return n;
+}
+
+function toast(s) { toastEl.textContent = s; toastT = 1.35; }
+
+function endGame(reason) {
+  state = 'over';
+  if (score > best) {
+    best = score;
+    try { localStorage.setItem(BEST_KEY, String(best)); } catch (e) { /* private mode */ }
+  }
+  cardTitle.textContent = reason;
+  cardPs[0].textContent = 'Score ' + score + '  ·  Best ' + best;
+  cardPs[1].textContent = 'Deliveries ' + deliveries + '. The dock is still down there.';
+  cardPs[2].textContent = 'Press R or the button to fly again.';
+  bestLine.textContent = 'BEST ' + best;
+  startBtn.textContent = 'Retry';
+  overlay.style.display = 'flex';
+  dropHint.style.display = 'none';
+  touchEl.style.display = 'none';
+  flame.visible = false;
+}
+
+function crash() {
+  if (state !== 'play' || immunity > 0) return;
+  immunity = 2.3;
+  lives -= 1;
+  shake = 1.35;
+  noise(0.28);
+  beep(90, 0.2, 'square', 0.07);
+  for (const c of crates) {
+    if (!c.hooked) continue;
+    c.hooked = false;
+    scene.attach(c.mesh);
+    c.mesh.position.set(x + (Math.random() - 0.5) * 3, alt + 1, z + (Math.random() - 0.5) * 3);
+  }
+  speed *= 0.25;
+  alt += 2.5;
+  burst(x, alt, z, 0xfca5a5);
+  if (lives <= 0) { endGame('HULL BREACH'); return; }
+  toast('HULL HIT — CARGO DROPPED');
+}
+
+function deliver() {
+  const n = hookedCount();
+  if (!n) return;
+  for (let i = crates.length - 1; i >= 0; i--) {
+    if (!crates[i].hooked) continue;
+    crates[i].mesh.getWorldPosition(tmp);
+    burst(tmp.x, tmp.y, tmp.z, 0x4ade80);
+    crates[i].mesh.removeFromParent();
+    crates.splice(i, 1);
+  }
+  score += n * 250;
+  deliveries += 1;
+  timeLeft = Math.min(150, timeLeft + 12 * n);
+  fuel = Math.min(100, fuel + 6);
+  beep(523, 0.09, 'square', 0.06);
+  setTimeout(() => beep(659, 0.09, 'square', 0.06), 80);
+  setTimeout(() => beep(784, 0.12, 'square', 0.06), 160);
+  toast('DROPPED +' + (n * 250));
+  while (crates.length < 7) spawnCrate();
+  if (hazards.length < 10) spawnHazard();
+}
+
+function showPlayHud(on) {
+  document.getElementById('hud').style.display = on || state === 'title' ? 'block' : 'block';
+  touchEl.style.display = coarse && state === 'play' ? 'block' : 'none';
+}
+
+function begin() {
+  if (state === 'play') return;
+  state = 'play';
+  audioOn = true;
+  try { ac(); ensureHum(); } catch (e) { /* ignore */ }
+  x = 0; z = 16; alt = 8; yaw = 0; speed = 0;
+  fuel = 100; lives = 3; score = 0; timeLeft = 90; immunity = 1.4; shake = 0;
+  deliveries = 0; toastT = 0;
+  fillField();
+  cardTitle.textContent = 'VOXEL SALVAGE';
+  startBtn.textContent = 'Start';
+  overlay.style.display = 'none';
+  showPlayHud(true);
+  beep(440, 0.07, 'square', 0.05);
+  setTimeout(() => beep(660, 0.09, 'square', 0.05), 90);
+}
+
+startBtn.addEventListener('click', (e) => { e.stopPropagation(); begin(); });
+overlay.addEventListener('click', () => { if (state !== 'play') begin(); });
+
+function wrap(a) { return Math.atan2(Math.sin(a), Math.cos(a)); }
+
+let brakeLatch = false;
+function sim(dt) {
+  for (const p of particles) {
+    if (!p.alive) continue;
+    p.life -= dt;
+    p.vy -= 8 * dt;
+    p.mesh.position.x += p.vx * dt;
+    p.mesh.position.y += p.vy * dt;
+    p.mesh.position.z += p.vz * dt;
+    const s = Math.max(0.15, p.life * 2);
+    p.mesh.scale.setScalar(s);
+    if (p.life <= 0) { p.alive = false; p.mesh.visible = false; }
+  }
+  const mul = 1 + deliveries * 0.07;
+  for (const h of hazards) {
+    h.angle += h.spin * h.dir * mul * dt;
+    h.mesh.position.set(Math.cos(h.angle) * h.orbit, h.y + Math.sin(h.angle * 2) * 1.3, Math.sin(h.angle) * h.orbit);
+    h.mesh.rotation.y += dt * 1.6;
+    h.mesh.rotation.x += dt;
+  }
+  const t = performance.now() * 0.001;
+  for (const f of fuels) {
+    f.mesh.rotation.y += dt * 1.4;
+    f.mesh.position.y = f.baseY + Math.sin(t * 2 + f.phase) * 0.35;
+  }
+
+  if (state !== 'play') {
+    const padOver = readPad();
+    if (padOver && (padOver.buttons[9]?.pressed || padOver.buttons[0]?.pressed)) begin();
+    if (state === 'title') {
+      idle += dt;
+      alt = 8 + Math.sin(idle * 1.3) * 0.4;
+      yaw += 0.22 * dt;
+      x = Math.sin(idle * 0.35) * 1.5;
+      z = 14;
+      speed = 0;
+    }
+    flame.visible = false;
+    ship.position.set(x, alt, z);
+    ship.rotation.set(0, yaw, 0);
+    model.rotation.z = 0;
+    model.rotation.x = 0;
+    return;
+  }
+
+  immunity = Math.max(0, immunity - dt);
+  timeLeft -= dt;
+  if (timeLeft <= 0) { endGame('SHIFT OVER'); return; }
+
+  let steer = tSteer;
+  let climb = tClimb;
+  if (keys.has('KeyA') || keys.has('ArrowLeft')) steer += 1;
+  if (keys.has('KeyD') || keys.has('ArrowRight')) steer -= 1;
+  if (keys.has('ArrowUp')) climb += 1;
+  if (keys.has('ArrowDown')) climb -= 1;
+  const pad = readPad();
+  let thrust = keys.has('KeyW') || keys.has('Space') || tThrust;
+  let brake = keys.has('KeyS') || tBrake;
+  if (pad) {
+    const ax = pad.axes[0] || 0;
+    const ay = pad.axes[1] || 0;
+    if (Math.abs(ax) > 0.18) steer -= ax;
+    if (Math.abs(ay) > 0.18) climb -= ay;
+    if (pad.buttons[14] && pad.buttons[14].pressed) steer += 1;
+    if (pad.buttons[15] && pad.buttons[15].pressed) steer -= 1;
+    if (pad.buttons[12] && pad.buttons[12].pressed) climb += 1;
+    if (pad.buttons[13] && pad.buttons[13].pressed) climb -= 1;
+    const rt = pad.buttons[7] && (pad.buttons[7].pressed || pad.buttons[7].value > 0.4);
+    const aBtn = pad.buttons[0] && pad.buttons[0].pressed;
+    const lt = pad.buttons[6] && (pad.buttons[6].pressed || pad.buttons[6].value > 0.4);
+    const bBtn = pad.buttons[1] && pad.buttons[1].pressed;
+    if (rt || aBtn) thrust = true;
+    if (lt || bBtn) brake = true;
+    if (pad.buttons[9] && pad.buttons[9].pressed && state === 'over') begin();
+  }
+  steer = Math.max(-1, Math.min(1, steer));
+  climb = Math.max(-1, Math.min(1, climb));
+
+  const carry = hookedCount();
+  const maxSpeed = 18 - carry * 2.2;
+  if (thrust && fuel > 0) {
+    speed += 17 * dt;
+    fuel = Math.max(0, fuel - 9 * dt);
+  }
+  speed -= (brake ? 24 : 5.5) * dt;
+  if (speed < 0) speed = 0;
+  if (speed > maxSpeed) speed = maxSpeed;
+  const turn = 2.35 * (0.4 + 0.6 * Math.min(1, speed / 12)) * (carry ? 0.82 : 1);
+  yaw += steer * turn * dt;
+  const fx = -Math.sin(yaw);
+  const fz = -Math.cos(yaw);
+  x += fx * speed * dt;
+  z += fz * speed * dt;
+  const groundH = heightAt(x, z);
+  const springAlt = Math.max(5.8, groundH + 2.15);
+  alt += ((springAlt - alt) * 1.15 + climb * 10) * dt;
+  if (alt < groundH + 0.95) {
+    if (groundH > 3.2) crash();
+    alt = Math.max(alt, groundH + 1.1);
+  }
+  if (state !== 'play') return;
+  const rad = Math.hypot(x, z);
+  if (rad > 34) {
+    x *= 34 / rad;
+    z *= 34 / rad;
+    speed *= 0.6;
+  }
+
+  if (state !== 'play') return;
+
+  ship.position.set(x, alt, z);
+
+  let held = hookedCount();
+  let hi = 0;
+  for (const c of crates) {
+    if (c.hooked) {
+      c.mesh.position.copy(slots[Math.min(hi, 2)]);
+      c.mesh.position.y += Math.sin(t * 3 + hi) * 0.06;
+      hi++;
+      continue;
+    }
+    c.mesh.rotation.y += dt;
+    const bob = Math.sin(t * 1.6 + c.bob) * 0.35;
+    const baseY = c.baseY != null ? c.baseY : c.mesh.position.y;
+    c.baseY = c.baseY != null ? c.baseY : c.mesh.position.y;
+    c.mesh.position.y = c.baseY + bob;
+    const dx = c.mesh.position.x - x;
+    const dy = c.mesh.position.y - alt;
+    const dz = c.mesh.position.z - z;
+    if (held < 3 && dx * dx + dy * dy + dz * dz < 1.65 * 1.65) {
+      burst(c.mesh.position.x, c.mesh.position.y, c.mesh.position.z, 0xfacc15);
+      c.hooked = true;
+      held++;
+      model.attach(c.mesh);
+      score += 25;
+      beep(880, 0.07, 'square', 0.055);
+      toast('HOOKED');
+    }
+  }
+  for (const f of fuels) {
+    const dx = f.mesh.position.x - x;
+    const dy = f.mesh.position.y - alt;
+    const dz = f.mesh.position.z - z;
+    if (dx * dx + dy * dy + dz * dz < 1.7 * 1.7) {
+      fuel = Math.min(100, fuel + 36);
+      for (let k = 0; k < 8; k++) {
+        const [px, pz] = randAnnulus(8, 30);
+        if (Math.hypot(px - x, pz - z) > 10) {
+          f.baseY = 5 + Math.random() * 5;
+          f.mesh.position.set(px, f.baseY, pz);
+          break;
+        }
+      }
+      beep(520, 0.08, 'square', 0.05);
+      toast('FUEL');
+    }
+  }
+  if (immunity <= 0) {
+    for (const h of hazards) {
+      const dx = h.mesh.position.x - x;
+      const dy = h.mesh.position.y - alt;
+      const dz = h.mesh.position.z - z;
+      if (dx * dx + dy * dy + dz * dz < 1.55 * 1.55) { crash(); break; }
+    }
+  }
+  if (state !== 'play') return;
+
+  const overDock = Math.hypot(x, z) < 5.1 && alt < 9.2 && speed < 7.2 && carry > 0;
+  dropHint.style.display = overDock ? 'block' : 'none';
+  if (overDock && brake && !brakeLatch) deliver();
+  brakeLatch = brake;
+
+  ship.position.set(x, alt, z);
+  ship.rotation.set(0, yaw, 0);
+  model.rotation.z = -steer * 0.45;
+  model.rotation.x = climb * 0.28 + (thrust ? -0.08 : 0);
+  model.visible = immunity <= 0 || Math.floor(performance.now() / 90) % 2 === 0;
+  flame.visible = thrust && fuel > 0;
+  flame.scale.z = 0.7 + Math.random() * 0.9;
+  if (hum) {
+    const ctx = ac();
+    hum.g.gain.setTargetAtTime(thrust && fuel > 0 ? 0.028 : 0, ctx.currentTime, 0.06);
+    hum.o.frequency.setTargetAtTime(46 + speed * 3.2, ctx.currentTime, 0.08);
+  }
+}
+
+function render(dt) {
+  const fx = -Math.sin(yaw);
+  const fz = -Math.cos(yaw);
+  desired.set(x - fx * 12, alt + 5.2, z - fz * 12);
+  const k = 1 - Math.exp(-3.4 * Math.max(dt, 0.001));
+  camPos.lerp(desired, k);
+  camera.position.copy(camPos);
+  if (shake > 0) {
+    camera.position.x += (Math.random() - 0.5) * shake;
+    camera.position.y += (Math.random() - 0.5) * shake * 0.6;
+    shake = Math.max(0, shake - dt * 2.4);
+  }
+  camera.lookAt(x, alt + 0.3, z);
+  renderer.render(scene, camera);
+
+  scoreEl.textContent = 'SCORE ' + score;
+  subEl.textContent = 'TIME ' + Math.max(0, Math.ceil(timeLeft)) + ' · LIVES ' + lives + ' · HOLD ' + hookedCount() + '/3';
+  fuelBar.style.width = fuel + '%';
+  fuelBar.style.background = fuel < 25 ? '#f87171' : '#22d3ee';
+  toastT -= dt;
+  toastEl.style.opacity = toastT > 0 ? '1' : '0';
+
+  let tx = 0, tz = 0, label = 'DOCK';
+  if (hookedCount() < 3) {
+    let bestD = 1e9;
+    for (const c of crates) {
+      if (c.hooked) continue;
+      const d = Math.hypot(c.mesh.position.x - x, c.mesh.position.z - z);
+      if (d < bestD) { bestD = d; tx = c.mesh.position.x; tz = c.mesh.position.z; label = 'CRATE ' + Math.round(d) + 'm'; }
+    }
+  } else {
+    const d = Math.hypot(x, z);
+    label = 'DOCK ' + Math.round(d) + 'm';
+  }
+  if (hookedCount() >= 3 || (hookedCount() > 0 && label.startsWith('CRATE') === false)) {
+    label = 'DOCK ' + Math.round(Math.hypot(x, z)) + 'm';
+  }
+  const bearing = Math.atan2(-(tx - x), -(tz - z));
+  const diff = wrap(bearing - yaw);
+  arrowEl.style.transform = 'rotate(' + (-diff) + 'rad)';
+  goalText.textContent = label;
+
+  mapCtx.fillStyle = '#020617';
+  mapCtx.fillRect(0, 0, 112, 112);
+  const S = 46 / 36;
+  const mx = (wx) => 56 + wx * S;
+  const my = (wz) => 56 + wz * S;
+  mapCtx.fillStyle = '#14532d';
+  mapCtx.fillRect(mx(-3.2), my(-3.2), 6.4 * S, 6.4 * S);
+  mapCtx.fillStyle = '#facc15';
+  for (const c of crates) if (!c.hooked) mapCtx.fillRect(mx(c.mesh.position.x) - 2, my(c.mesh.position.z) - 2, 4, 4);
+  mapCtx.fillStyle = '#22d3ee';
+  for (const f of fuels) mapCtx.fillRect(mx(f.mesh.position.x) - 2, my(f.mesh.position.z) - 2, 4, 4);
+  mapCtx.fillStyle = '#ef4444';
+  for (const h of hazards) mapCtx.fillRect(mx(h.mesh.position.x) - 2, my(h.mesh.position.z) - 2, 4, 4);
+  mapCtx.save();
+  mapCtx.translate(mx(x), my(z));
+  mapCtx.rotate(-yaw);
+  mapCtx.fillStyle = '#fb923c';
+  mapCtx.beginPath();
+  mapCtx.moveTo(0, -6);
+  mapCtx.lineTo(4, 5);
+  mapCtx.lineTo(-4, 5);
+  mapCtx.closePath();
+  mapCtx.fill();
+  mapCtx.restore();
+  mapCtx.strokeStyle = '#39ff14';
+  mapCtx.strokeRect(1, 1, 110, 110);
+}
+
+function resize() {
+  const px = 2;
+  const w = Math.max(240, Math.floor(window.innerWidth / px));
+  const h = Math.max(160, Math.floor(window.innerHeight / px));
+  renderer.setSize(w, h, false);
+  renderer.domElement.style.width = '100vw';
+  renderer.domElement.style.height = '100vh';
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+ship.position.set(x, alt, z);
+camPos.set(0, 14, 28);
+
+let last = 0;
+let acc = 0;
+function frame(now) {
+  if (!last) last = now;
+  let dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  acc += dt;
+  let steps = 0;
+  while (acc >= STEP && steps < 5) {
+    sim(STEP);
+    acc -= STEP;
+    steps++;
+  }
+  render(dt);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+window.__controlsTest = {
+  getYaw: () => yaw,
+  getSpeed: () => speed,
+  setKeys(codes) {
+    if (state !== 'play') begin();
+    keys.clear();
+    for (const c of codes) keys.add(c);
+  }
+};
+</script>
+</body>
+</html>
