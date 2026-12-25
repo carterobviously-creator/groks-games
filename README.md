@@ -16,10 +16,9 @@ A collection of retro-style browser games created with Grok.
 - **8-Bit Voxel Guardian**: 3D pixel wave defender. Protect the central cyan crystal from invading red voxels. Collect energy orbs, survive waves. Supports keyboard, mouse, and game controllers.
 - **8-Bit Voxel Tunnel**: 3D pixel tunnel runner. Steer through an endless voxel tunnel, collect cyan cubes, dodge red barriers, boost for speed. Supports keyboard and game controllers. Press R / Start to retry.
 - **8-Bit Voxel Skirmish**: 3D pixel arena combat. Survive escalating waves of red voxel enemies, collect yellow orbs for score and health. Supports keyboard, mouse, and game controllers. Press R / Start to retry after defeat.
-
 - **8-Bit Voxel Rapids**: 3D pixel kayak. Paddle a moonlit river, thread gates, dodge rocks and logs, grab gems. Supports keyboard, game controllers, and touch.
-
-- **8-Bit Voxel Slalom**: 3D pixel ski race. Tuck downhill, thread gates, jump ramps, grab gems. Supports keyboard, game controllers, and touch. Press R / Start to retry.
+- **8-Bit Voxel Slaom**: 3D pixel ski race. Tuck downhill, thread gates, jump ramps, grab gems. Supports keyboard, game controllers, and touch. Press R / Start to retry.
+- **8-Bit Voxel Crypt**: 3D pixel crypt crawler. Collect cyan crystals in a dark dungeon, dodge red phantoms, then reach the golden exit. Supports keyboard and game controllers. Press R / Start to retry.
 
 ## Play
 
