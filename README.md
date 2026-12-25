@@ -4,6 +4,7 @@ A collection of retro-style browser games created with Grok.
 
 ## Games
 
+- **8-Bit Voxel Lander**: 3D pixel moon lander. Hop a chunky craft between glowing pads, land soft, grab fuel cubes, and dodge red drones. Supports keyboard, game controllers, and touch. Press R to retry.
 - **8-Bit Voxel Salvage**: 3D pixel tug. Hook yellow crates over an asteroid, brake over the green dock to deliver, refuel on cyan drums, and dodge red wrecks. Supports keyboard, game controllers, and touch.
 - **8-Bit Voxel Diver**: 3D pixel submarine. Hunt gold cubes in a dark trench, blast homing mines, refill air in cyan bubble columns, then exit through the beacon. Supports keyboard, game controllers, and touch.
 - **8-Bit Voxel Dash**: 3D pixel platformer. Collect yellow orbs, jump across platforms. Supports keyboard and game controllers.
