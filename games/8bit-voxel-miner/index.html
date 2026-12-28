@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>8-Bit Voxel Miner</title>
+<style>
+body { margin: 0; overflow: hidden; background: #000; font-family: 'Courier New', monospace; }
+#ui { position: absolute; top: 10px; left: 10px; color: #0f0; text-shadow: 2px 2px #000; font-size: 15px; z-index: 10; pointer-events: none; }
+#score { font-size: 22px; }
+#message { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #0f0; font-size: 28px; text-shadow: 3px 3px #000; text-align: center; display: none; z-index: 20; white-space: pre-line; }
+canvas { image-rendering: pixelated; image-rendering: crisp-edges; display: block; }
+</style>
+</head>
+<body>
+<div id="ui">
+  <div id="score">Ore: 0 / 10</div>
+  <div id="health">HP: ████████</div>
+  <div>WASD / Left Stick • Space / A dig • Collect yellow ore</div>
+  <div>Avoid red cave bats • Reach golden shaft after 10 ore • R / Start retry</div>
+</div>
+<div id="message"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a0c12);
+scene.fog = new THREE.Fog(0x0a0c12, 14, 42);
+
+const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 100);
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(1);
+document.body.appendChild(renderer.domElement);
+
+// Lights – mine lamps
+scene.add(new THREE.AmbientLight(0x2a3040, 0.5));
+const lamp = new THREE.PointLight(0xffaa66, 1.4, 16);
+lamp.position.set(0, 3, 0);
+scene.add(lamp);
+const fill = new THREE.DirectionalLight(0x446688, 0.3);
+fill.position.set(4, 12, 2);
+scene.add(fill);
+
+// Materials
+const rockMat = new THREE.MeshLambertMaterial({ color: 0x4a5568 });
+const floorMat = new THREE.MeshLambertMaterial({ color: 0x2e3648 });
+const dirtMat = new THREE.MeshLambertMaterial({ color: 0x6b5344 });
+const playerMat = new THREE.MeshLambertMaterial({ color: 0x44ff88 });
+const oreMat = new THREE.MeshBasicMaterial({ color: 0xffdd33 });
+const batMat = new THREE.MeshLambertMaterial({ color: 0xff2244 });
+const exitMat = new THREE.MeshBasicMaterial({ color: 0xffee66 });
+const railMat = new THREE.MeshLambertMaterial({ color: 0x8899aa });
+
+// Player (chunky miner)
+const player = new THREE.Group();
+const torso = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.85, 0.45), playerMat);
+torso.position.y = 0.7;
+player.add(torso);
+const head = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), new THREE.MeshLambertMaterial({ color: 0x66ffaa }));
+head.position.y = 1.3;
+player.add(head);
+const helm = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.18, 0.48), new THREE.MeshLambertMaterial({ color: 0xffaa22 }));
+helm.position.y = 1.52;
+player.add(helm);
+const legL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.45, 0.28), new THREE.MeshLambertMaterial({ color: 0x228844 }));
+legL.position.set(-0.16, 0.22, 0);
+player.add(legL);
+const legR = legL.clone();
+legR.position.x = 0.16;
+player.add(legR);
+player.position.set(0, 0, 0);
+scene.add(player);
+
+// World bounds
+const SIZE = 28;
+const HALF = SIZE / 2;
+
+// Floor
+const floor = new THREE.Mesh(new THREE.BoxGeometry(SIZE, 0.4, SIZE), floorMat);
+floor.position.y = -0.2;
+scene.add(floor);
+
+// Perimeter walls
+function wall(w, h, d, x, y, z) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), rockMat);
+  m.position.set(x, y, z);
+  scene.add(m);
+  return m;
+}
+wall(SIZE + 2, 5, 1.2, 0, 2.2, -HALF - 0.6);
+wall(SIZE + 2, 5, 1.2, 0, 2.2, HALF + 0.6);
+wall(1.2, 5, SIZE + 2, -HALF - 0.6, 2.2, 0);
+wall(1.2, 5, SIZE + 2, HALF + 0.6, 2.2, 0);
+
+// Pillars + support beams for mine feel
+const pillars = [];
+for (let i = 0; i < 12; i++) {
+  const px = (Math.random() - 0.5) * (SIZE - 6);
+  const pz = (Math.random() - 0.5) * (SIZE - 6);
+  if (Math.hypot(px, pz) < 3) continue;
+  const p = new THREE.Mesh(new THREE.BoxGeometry(0.7, 4.2, 0.7), rockMat);
+  p.position.set(px, 2.1, pz);
+  scene.add(p);
+  pillars.push(p);
+  // beam
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.25, 0.35), dirtMat);
+  beam.position.set(px, 3.9, pz);
+  scene.add(beam);
+}
+
+// Soft dirt blocks that can be dug
+const dirtBlocks = [];
+for (let i = 0; i < 28; i++) {
+  const dx = (Math.random() - 0.5) * (SIZE - 5);
+  const dz = (Math.random() - 0.5) * (SIZE - 5);
+  if (Math.hypot(dx, dz) < 4) continue;
+  const d = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.1, 1.1), dirtMat);
+  d.position.set(dx, 0.55, dz);
+  d.userData.solid = true;
+  scene.add(d);
+  dirtBlocks.push(d);
+}
+
+// Ore cubes
+const ores = [];
+const NEED = 10;
+for (let i = 0; i < NEED + 4; i++) {
+  const ox = (Math.random() - 0.5) * (SIZE - 6);
+  const oz = (Math.random() - 0.5) * (SIZE - 6);
+  if (Math.hypot(ox, oz) < 3.5) continue;
+  const o = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.55, 0.55), oreMat);
+  o.position.set(ox, 0.45, oz);
+  o.userData.collected = false;
+  scene.add(o);
+  ores.push(o);
+}
+
+// Cave bats (red floating enemies)
+const bats = [];
+for (let i = 0; i < 7; i++) {
+  const b = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.35, 0.35), batMat);
+  b.add(body);
+  const wingL = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.12, 0.2), batMat);
+  wingL.position.set(-0.4, 0.05, 0);
+  b.add(wingL);
+  const wingR = wingL.clone();
+  wingR.position.x = 0.4;
+  b.add(wingR);
+  b.position.set(
+    (Math.random() - 0.5) * (SIZE - 8),
+    1.4 + Math.random() * 1.2,
+    (Math.random() - 0.5) * (SIZE - 8)
+  );
+  b.userData.speed = 0.018 + Math.random() * 0.012;
+  b.userData.phase = Math.random() * Math.PI * 2;
+  scene.add(b);
+  bats.push(b);
+}
+
+// Rails for flavor
+for (let z = -HALF + 2; z < HALF - 2; z += 3) {
+  const rail = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.08, 2.6), railMat);
+  rail.position.set(-2.2, 0.05, z);
+  scene.add(rail);
+  const rail2 = rail.clone();
+  rail2.position.x = -1.4;
+  scene.add(rail2);
+}
+
+// Exit (golden shaft) – appears after enough ore
+let exitMesh = null;
+function createExit() {
+  if (exitMesh) return;
+  exitMesh = new THREE.Mesh(new THREE.BoxGeometry(1.8, 3.2, 1.8), exitMat);
+  exitMesh.position.set(0, 1.6, -HALF + 3.5);
+  scene.add(exitMesh);
+  const glow = new THREE.PointLight(0xffee66, 1.5, 10);
+  glow.position.copy(exitMesh.position);
+  scene.add(glow);
+}
+
+// State
+let oreCount = 0;
+let health = 8;
+let invuln = 0;
+let alive = true;
+let won = false;
+let time = 0;
+const keys = {};
+const camOffset = new THREE.Vector3(0, 7.5, 9);
+let digCooldown = 0;
+
+function updateUI() {
+  document.getElementById('score').textContent = `Ore: ${oreCount} / ${NEED}`;
+  const bars = '█'.repeat(Math.max(0, health)) + '░'.repeat(Math.max(0, 8 - health));
+  document.getElementById('health').textContent = `HP: ${bars}`;
+}
+
+function showMessage(txt) {
+  const el = document.getElementById('message');
+  el.style.display = 'block';
+  el.textContent = txt;
+}
+
+function resetGame() {
+  oreCount = 0;
+  health = 8;
+  invuln = 0;
+  alive = true;
+  won = false;
+  time = 0;
+  digCooldown = 0;
+  player.position.set(0, 0, 0);
+  player.visible = true;
+  document.getElementById('message').style.display = 'none';
+  ores.forEach(o => {
+    o.userData.collected = false;
+    o.visible = true;
+    o.position.set(
+      (Math.random() - 0.5) * (SIZE - 6),
+      0.45,
+      (Math.random() - 0.5) * (SIZE - 6)
+    );
+  });
+  dirtBlocks.forEach(d => {
+    d.visible = true;
+    d.userData.solid = true;
+  });
+  bats.forEach(b => {
+    b.position.set(
+      (Math.random() - 0.5) * (SIZE - 8),
+      1.4 + Math.random(),
+      (Math.random() - 0.5) * (SIZE - 8)
+    );
+  });
+  if (exitMesh) {
+    scene.remove(exitMesh);
+    exitMesh = null;
+  }
+  updateUI();
+}
+
+// Input
+window.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (e.code === 'KeyR' && (!alive || won)) resetGame();
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+function getGamepad() {
+  const gps = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const g of gps) if (g && g.connected) return g;
+  return null;
+}
+
+function isSolidAt(x, z) {
+  // walls
+  if (Math.abs(x) > HALF - 0.6 || Math.abs(z) > HALF - 0.6) return true;
+  // pillars
+  for (const p of pillars) {
+    if (Math.abs(x - p.position.x) < 0.7 && Math.abs(z - p.position.z) < 0.7) return true;
+  }
+  // dirt
+  for (const d of dirtBlocks) {
+    if (!d.userData.solid || !d.visible) continue;
+    if (Math.abs(x - d.position.x) < 0.85 && Math.abs(z - d.position.z) < 0.85) return true;
+  }
+  return false;
+}
+
+function tryDig() {
+  if (digCooldown > 0) return;
+  digCooldown = 0.35;
+  const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(player.quaternion);
+  const digX = player.position.x + dir.x * 1.3;
+  const digZ = player.position.z + dir.z * 1.3;
+  for (const d of dirtBlocks) {
+    if (!d.userData.solid || !d.visible) continue;
+    if (Math.abs(digX - d.position.x) < 1.0 && Math.abs(digZ - d.position.z) < 1.0) {
+      d.userData.solid = false;
+      d.visible = false;
+      return;
+    }
+  }
+}
+
+let last = performance.now();
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  time += dt;
+  if (digCooldown > 0) digCooldown -= dt;
+
+  if (!alive || won) {
+    bats.forEach(b => { b.rotation.y += dt; });
+    if (exitMesh) exitMesh.rotation.y += dt * 0.6;
+    renderer.render(scene, camera);
+    return;
+  }
+
+  // Input movement
+  let mx = 0, mz = 0;
+  if (keys['KeyW'] || keys['ArrowUp']) mz -= 1;
+  if (keys['KeyS'] || keys['ArrowDown']) mz += 1;
+  if (keys['KeyA'] || keys['ArrowLeft']) mx -= 1;
+  if (keys['KeyD'] || keys['ArrowRight']) mx += 1;
+
+  const gp = getGamepad();
+  if (gp) {
+    const lx = gp.axes[0] || 0;
+    const ly = gp.axes[1] || 0;
+    if (Math.abs(lx) > 0.18) mx += lx;
+    if (Math.abs(ly) > 0.18) mz += ly;
+    if (gp.buttons[0] && gp.buttons[0].pressed) tryDig();
+    if ((gp.buttons[9] && gp.buttons[9].pressed) || (gp.buttons[8] && gp.buttons[8].pressed)) {
+      if (!alive || won) resetGame();
+    }
+  }
+
+  if (keys['Space']) tryDig();
+
+  const len = Math.hypot(mx, mz);
+  if (len > 0.01) {
+    mx /= len; mz /= len;
+    const speed = 5.2;
+    const nx = player.position.x + mx * speed * dt;
+    const nz = player.position.z + mz * speed * dt;
+    if (!isSolidAt(nx, player.position.z)) player.position.x = nx;
+    if (!isSolidAt(player.position.x, nz)) player.position.z = nz;
+    player.rotation.y = Math.atan2(mx, mz);
+  }
+
+  // Collect ore
+  for (const o of ores) {
+    if (o.userData.collected) continue;
+    o.rotation.y += dt * 2.2;
+    o.position.y = 0.45 + Math.sin(time * 3 + o.position.x) * 0.08;
+    if (player.position.distanceTo(o.position) < 1.15) {
+      o.userData.collected = true;
+      o.visible = false;
+      oreCount++;
+      updateUI();
+      if (oreCount >= NEED) createExit();
+    }
+  }
+
+  // Bats chase
+  for (const b of bats) {
+    const dir = new THREE.Vector3().subVectors(player.position, b.position);
+    dir.y = 0;
+    if (dir.length() > 0.2) {
+      dir.normalize();
+      b.position.x += dir.x * b.userData.speed * 60 * dt;
+      b.position.z += dir.z * b.userData.speed * 60 * dt;
+    }
+    b.position.y = 1.3 + Math.sin(time * 5 + b.userData.phase) * 0.35;
+    b.rotation.y = Math.atan2(dir.x, dir.z);
+    b.children[1].rotation.z = Math.sin(time * 14) * 0.5;
+    b.children[2].rotation.z = -Math.sin(time * 14) * 0.5;
+
+    if (invuln <= 0 && player.position.distanceTo(b.position) < 1.15) {
+      health--;
+      invuln = 1.15;
+      updateUI();
+      if (health <= 0) {
+        alive = false;
+        showMessage('CAVE-IN!\nThe bats got you\nPress R / Start to retry');
+      }
+    }
+  }
+
+  if (invuln > 0) {
+    invuln -= dt;
+    player.visible = Math.floor(time * 14) % 2 === 0;
+  } else {
+    player.visible = true;
+  }
+
+  // Exit
+  if (exitMesh && oreCount >= NEED) {
+    exitMesh.rotation.y += dt * 0.7;
+    if (player.position.distanceTo(exitMesh.position) < 2.0) {
+      won = true;
+      showMessage('ORE SECURED!\nElevator ascending…\nPress R / Start for another shift');
+    }
+  }
+
+  // Lamp follows player
+  lamp.position.x = player.position.x;
+  lamp.position.z = player.position.z;
+  lamp.position.y = 3.2;
+
+  // Camera
+  const target = player.position.clone().add(camOffset);
+  camera.position.lerp(target, 0.09);
+  camera.lookAt(player.position.x, 1.1, player.position.z);
+
+  renderer.render(scene, camera);
+}
+
+updateUI();
+animate(performance.now());
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
